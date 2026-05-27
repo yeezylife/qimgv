@@ -1,48 +1,42 @@
 #include "mainwindow.h"
+#include <QImageWriter>
+#include <QMessageBox>
+#include <QMimeData>
+using namespace Qt::StringLiterals;
 
 // TODO: nuke this and rewrite
-
 MW::MW(QWidget *parent)
-    : FloatingWidgetContainer(parent),
-      currentDisplay(0),
-      maximized(false),
-      activeSidePanel(SIDEPANEL_NONE),
-      copyOverlay(nullptr),
-      saveOverlay(nullptr),
-      renameOverlay(nullptr),
-      infoBarFullscreen(nullptr),
-      imageInfoOverlay(nullptr),
-      floatingMessage(nullptr),
-      cropPanel(nullptr),
-      cropOverlay(nullptr)
+: FloatingWidgetContainer(parent)
 {
-    setAttribute(Qt::WA_TranslucentBackground, true);
-    layout.setContentsMargins(0,0,0,0);
-    layout.setSpacing(0);
+    // ⭐⭐⭐ 核心：彻底禁止系统/Qt 擦背景（消灭闪白根源）
+    setAttribute(Qt::WA_OpaquePaintEvent);
+    setAttribute(Qt::WA_NoSystemBackground);
 
+    layout = new QHBoxLayout();
+    layout->setContentsMargins(0,0,0,0);
+    layout->setSpacing(0);
     setMinimumSize(10,10);
-
+    
     // do not steal focus when clicked
     // this is just a container. accept key events only
     // via passthrough from child widgets
     setFocusPolicy(Qt::NoFocus);
-
-    this->setLayout(&layout);
-
-    setWindowTitle(QCoreApplication::applicationName() + " " +
+    this->setLayout(layout);
+    setWindowTitle(QCoreApplication::applicationName() + QStringLiteral(" ") +
                    QCoreApplication::applicationVersion());
-
     this->setMouseTracking(true);
     this->setAcceptDrops(true);
     this->setAccessibleName("mainwindow");
+    
     windowGeometryChangeTimer.setSingleShot(true);
     windowGeometryChangeTimer.setInterval(30);
+    
     setupUi();
-
+    
     connect(settings, &Settings::settingsChanged, this, &MW::readSettings);
     connect(&windowGeometryChangeTimer, &QTimer::timeout, this, &MW::onWindowGeometryChanged);
     connect(this, &MW::fullscreenStateChanged, this, &MW::adaptToWindowState);
-
+    
     readSettings();
     currentDisplay = settings->lastDisplay();
     maximized = settings->maximizedWindow();
@@ -50,69 +44,67 @@ MW::MW(QWidget *parent)
 }
 
 /*                                                             |--[ImageViewer]
- *                        |--[DocumentWidget]--[ViewerWidget]--|
- * [MW]--[CentralWidget]--|                                    |--[VideoPlayer]
- *                        |--[FolderView]
- *
- *  (not counting floating widgets)
- *  ViewerWidget exists for input handling reasons (correct overlay hover handling)
- */
+*                        |--[DocumentWidget]--[ViewerWidget]--|
+* [MW]--[CentralWidget]--|                                    |--[VideoPlayer]
+*
+*  (not counting floating widgets)
+*  ViewerWidget exists for input handling reasons (correct overlay hover handling)
+*/
 void MW::setupUi() {
-    viewerWidget.reset(new ViewerWidget(this));
-    infoBarWindowed.reset(new InfoBarProxy(this));
-    docWidget.reset(new DocumentWidget(viewerWidget, infoBarWindowed));
-    folderView.reset(new FolderViewProxy(this));
-    connect(folderView.get(), &FolderViewProxy::sortingSelected, this, &MW::sortingSelected);
-    connect(folderView.get(), &FolderViewProxy::directorySelected, this, &MW::opened);
-    connect(folderView.get(), &FolderViewProxy::copyUrlsRequested, this, &MW::copyUrlsRequested);
-    connect(folderView.get(), &FolderViewProxy::moveUrlsRequested, this, &MW::moveUrlsRequested);
-    connect(folderView.get(), &FolderViewProxy::showFoldersChanged, this, &MW::showFoldersChanged);
-
-    centralWidget.reset(new CentralWidget(docWidget, folderView, this));
-    layout.addWidget(centralWidget.get());
-    controlsOverlay = new ControlsOverlay(docWidget.get());
-    infoBarFullscreen = new FullscreenInfoOverlayProxy(viewerWidget.get());
+    viewerWidget = new ViewerWidget(this);
+    infoBarWindowed = new InfoBarProxy(this);
+    docWidget = new DocumentWidget(viewerWidget, infoBarWindowed);
+    
+    centralWidget = new CentralWidget(docWidget, this);
+    layout->addWidget(centralWidget);
+    
+    controlsOverlay = new ControlsOverlay(docWidget);
+    infoBarFullscreen = new FullscreenInfoOverlayProxy(viewerWidget);
     sidePanel = new SidePanel(this);
-    layout.addWidget(sidePanel);
-    imageInfoOverlay = new ImageInfoOverlayProxy(viewerWidget.get());
-    floatingMessage = new FloatingMessageProxy(viewerWidget.get()); // todo: use additional one for folderview?
-    connect(viewerWidget.get(), &ViewerWidget::scalingRequested, this, &MW::scalingRequested);
-    connect(viewerWidget.get(), &ViewerWidget::draggedOut, this, qOverload<>(&MW::draggedOut));
-    connect(viewerWidget.get(), &ViewerWidget::playbackFinished, this, &MW::playbackFinished);
-    connect(viewerWidget.get(), &ViewerWidget::showScriptSettings, this, &MW::showScriptSettings);
-    connect(this, &MW::zoomIn,        viewerWidget.get(), &ViewerWidget::zoomIn);
-    connect(this, &MW::zoomOut,       viewerWidget.get(), &ViewerWidget::zoomOut);
-    connect(this, &MW::zoomInCursor,  viewerWidget.get(), &ViewerWidget::zoomInCursor);
-    connect(this, &MW::zoomOutCursor, viewerWidget.get(), &ViewerWidget::zoomOutCursor);
-    connect(this, &MW::scrollUp,    viewerWidget.get(), &ViewerWidget::scrollUp);
-    connect(this, &MW::scrollDown,  viewerWidget.get(), &ViewerWidget::scrollDown);
-    connect(this, &MW::scrollLeft,  viewerWidget.get(), &ViewerWidget::scrollLeft);
-    connect(this, &MW::scrollRight, viewerWidget.get(), &ViewerWidget::scrollRight);
-    connect(this, &MW::pauseVideo,     viewerWidget.get(), &ViewerWidget::pauseResumePlayback);
-    connect(this, &MW::stopPlayback,   viewerWidget.get(), &ViewerWidget::stopPlayback);
-    connect(this, &MW::seekVideoForward, viewerWidget.get(), &ViewerWidget::seekForward);
-    connect(this, &MW::seekVideoBackward,  viewerWidget.get(), &ViewerWidget::seekBackward);
-    connect(this, &MW::frameStep,      viewerWidget.get(), &ViewerWidget::frameStep);
-    connect(this, &MW::frameStepBack,  viewerWidget.get(), &ViewerWidget::frameStepBack);
-    connect(this, &MW::toggleMute,  viewerWidget.get(), &ViewerWidget::toggleMute);
-    connect(this, &MW::volumeUp,  viewerWidget.get(), &ViewerWidget::volumeUp);
-    connect(this, &MW::volumeDown,  viewerWidget.get(), &ViewerWidget::volumeDown);
-    connect(this, &MW::toggleTransparencyGrid, viewerWidget.get(), &ViewerWidget::toggleTransparencyGrid);
-    connect(this, &MW::setLoopPlayback,  viewerWidget.get(), &ViewerWidget::setLoopPlayback);
+    layout->addWidget(sidePanel);
+    
+    imageInfoOverlay = new ImageInfoOverlayProxy(viewerWidget);
+    floatingMessage = new FloatingMessageProxy(viewerWidget);
+    
+    connect(viewerWidget, &ViewerWidget::scalingRequested, this, &MW::scalingRequested);
+    connect(viewerWidget, &ViewerWidget::draggedOut, this, qOverload<>(&MW::draggedOut));
+    connect(viewerWidget, &ViewerWidget::playbackFinished, this, &MW::playbackFinished);
+    connect(viewerWidget, &ViewerWidget::showScriptSettings, this, &MW::showScriptSettings);
+    
+    connect(this, &MW::zoomIn,        viewerWidget, &ViewerWidget::zoomIn);
+    connect(this, &MW::zoomOut,       viewerWidget, &ViewerWidget::zoomOut);
+    connect(this, &MW::zoomInCursor,  viewerWidget, &ViewerWidget::zoomInCursor);
+    connect(this, &MW::zoomOutCursor, viewerWidget, &ViewerWidget::zoomOutCursor);
+    connect(this, &MW::scrollUp,    viewerWidget, &ViewerWidget::scrollUp);
+    connect(this, &MW::scrollDown,  viewerWidget, &ViewerWidget::scrollDown);
+    connect(this, &MW::scrollLeft,  viewerWidget, &ViewerWidget::scrollLeft);
+    connect(this, &MW::scrollRight, viewerWidget, &ViewerWidget::scrollRight);
+    connect(this, &MW::pauseVideo,     viewerWidget, &ViewerWidget::pauseResumePlayback);
+    connect(this, &MW::stopPlayback,   viewerWidget, &ViewerWidget::stopPlayback);
+    connect(this, &MW::seekVideoForward, viewerWidget, &ViewerWidget::seekForward);
+    connect(this, &MW::seekVideoBackward,  viewerWidget, &ViewerWidget::seekBackward);
+    connect(this, &MW::frameStep,      viewerWidget, &ViewerWidget::frameStep);
+    connect(this, &MW::frameStepBack,  viewerWidget, &ViewerWidget::frameStepBack);
+    connect(this, &MW::toggleMute,  viewerWidget, &ViewerWidget::toggleMute);
+    connect(this, &MW::volumeUp,  viewerWidget, &ViewerWidget::volumeUp);
+    connect(this, &MW::volumeDown, viewerWidget, &ViewerWidget::volumeDown);
+    connect(this, &MW::toggleTransparencyGrid, viewerWidget, &ViewerWidget::toggleTransparencyGrid);
+    connect(this, &MW::setLoopPlayback,  viewerWidget, &ViewerWidget::setLoopPlayback);
 }
 
 void MW::setupFullUi() {
+    if (fullUiInitialized) [[likely]] return;  // C++20: 热点分支优化
+    fullUiInitialized = true;
     setupCropPanel();
     docWidget->allowPanelInit();
-    docWidget->setupMainPanel();
     infoBarWindowed->init();
     infoBarFullscreen->init();
 }
 
 void MW::setupCropPanel() {
-    if(cropPanel)
+    if(cropPanel) [[likely]]
         return;
-    cropOverlay = new CropOverlay(viewerWidget.get());
+    cropOverlay = new CropOverlay(viewerWidget);
     cropPanel = new CropPanel(cropOverlay, this);
     connect(cropPanel, &CropPanel::cancel, this, &MW::hideCropPanel);
     connect(cropPanel, &CropPanel::crop,   this, &MW::hideCropPanel);
@@ -122,13 +114,13 @@ void MW::setupCropPanel() {
 }
 
 void MW::setupCopyOverlay() {
-    copyOverlay = new CopyOverlay(viewerWidget.get());
+    copyOverlay = new CopyOverlay(viewerWidget);
     connect(copyOverlay, &CopyOverlay::copyRequested, this, &MW::copyRequested);
     connect(copyOverlay, &CopyOverlay::moveRequested, this, &MW::moveRequested);
 }
 
 void MW::setupSaveOverlay() {
-    saveOverlay = new SaveConfirmOverlay(viewerWidget.get());
+    saveOverlay = new SaveConfirmOverlay(viewerWidget);
     connect(saveOverlay, &SaveConfirmOverlay::saveClicked,    this, &MW::saveRequested);
     connect(saveOverlay, &SaveConfirmOverlay::saveAsClicked,  this, &MW::saveAsClicked);
     connect(saveOverlay, &SaveConfirmOverlay::discardClicked, this, &MW::discardEditsRequested);
@@ -140,37 +132,9 @@ void MW::setupRenameOverlay() {
     connect(renameOverlay, &RenameOverlay::renameRequested, this, &MW::renameRequested);
 }
 
-void MW::toggleFolderView() {
-    hideCropPanel();
-    if(copyOverlay)
-        copyOverlay->hide();
-    if(renameOverlay)
-        renameOverlay->hide();
-    docWidget->hideFloatingPanel();
-    imageInfoOverlay->hide();
-    centralWidget->toggleViewMode();
-    onInfoUpdated();
-}
-
-void MW::enableFolderView() {
-    hideCropPanel();
-    if(copyOverlay)
-        copyOverlay->hide();
-    if(renameOverlay)
-        renameOverlay->hide();
-    docWidget->hideFloatingPanel();
-    imageInfoOverlay->hide();
-    centralWidget->showFolderView();
-    onInfoUpdated();
-}
-
 void MW::enableDocumentView() {
-    centralWidget->showDocumentView();
+    setupFullUi();
     onInfoUpdated();
-}
-
-ViewMode MW::currentViewMode() {
-    return centralWidget->currentViewMode();
 }
 
 void MW::fitWindow() {
@@ -205,8 +169,6 @@ void MW::fitWindowStretch() {
     }
 }
 
-// switch between 1:1 and Fit All
-// TODO: move to viewerWidget?
 void MW::switchFitMode() {
     if(viewerWidget->fitMode() == FIT_WINDOW)
         viewerWidget->setFitMode(FIT_ORIGINAL);
@@ -215,57 +177,60 @@ void MW::switchFitMode() {
 }
 
 void MW::closeImage() {
-    info.fileName = "";
-    info.filePath = "";
+    info.fileName.clear();
+    info.filePath.clear();
     viewerWidget->closeImage();
 }
 
-// todo: fix flicker somehow
-// ideally it should change img & resize in one go
 void MW::preShowResize(QSize sz) {
     auto screens = qApp->screens();
     if(this->windowState() != Qt::WindowNoState || !screens.count() || screens.count() <= currentDisplay)
         return;
+    
     int decorationSize = frameGeometry().height() - height();
-    float maxSzMulti = settings->autoResizeLimit() / 100.f;
+    float maxSzMulti = static_cast<float>(settings->autoResizeLimit()) / 100.f;
     QRect availableGeom = screens.at(currentDisplay)->availableGeometry();
     QSize maxSz = availableGeom.size() * maxSzMulti;
     maxSz.setHeight(maxSz.height() - decorationSize);
+    
     if(!sz.isEmpty()) {
         if(sz.width() > maxSz.width() || sz.height() > maxSz.height())
             sz.scale(maxSz, Qt::KeepAspectRatio);
     } else {
         sz = maxSz;
     }
-    QRect newGeom(0,0, sz.width(), sz.height());
+    
+    QRect newGeom(0, 0, sz.width(), sz.height());
     newGeom.moveCenter(availableGeom.center());
     newGeom.translate(0, decorationSize / 2);
-
+    
     if(this->isVisible())
         setGeometry(newGeom);
-    else // setGeometry wont work on hidden windows, so we just save for it to be restored later
+    else
         settings->setWindowGeometry(newGeom);
-    qApp->processEvents(); // not needed anymore with patched qt?
+    
+    // 优化：移除 processEvents，依赖 Qt 自然事件循环
 }
 
-void MW::showImage(std::unique_ptr<QPixmap> pixmap) {
+// 修改后的函数签名
+void MW::showImage(const QPixmap& pixmap) {
     if(settings->autoResizeWindow())
-        preShowResize(pixmap->size());
-    viewerWidget->showImage(std::move(pixmap));
+        preShowResize(pixmap.size());
+    viewerWidget->showImage(pixmap);
     updateCropPanelData();
 }
 
-void MW::showAnimation(std::shared_ptr<QMovie> movie) {
+void MW::showAnimation(const std::shared_ptr<QMovie>& movie) {
     if(settings->autoResizeWindow())
         preShowResize(movie->frameRect().size());
     viewerWidget->showAnimation(movie);
     updateCropPanelData();
 }
 
-void MW::showVideo(QString file) {
+void MW::showVideo(QString&& file) {
     if(settings->autoResizeWindow())
-        preShowResize(QSize()); // tmp. find a way to get this though mpv BEFORE playback
-    viewerWidget->showVideo(file);
+        preShowResize(QSize());
+    viewerWidget->showVideo(std::move(file));
 }
 
 void MW::showContextMenu() {
@@ -273,24 +238,22 @@ void MW::showContextMenu() {
 }
 
 void MW::onSortingChanged(SortingMode mode) {
-    folderView.get()->onSortingChanged(mode);
-    if(centralWidget.get()->currentViewMode() == ViewMode::MODE_DOCUMENT) {
-        switch(mode) {
-            case SortingMode::SORT_NAME:      showMessage("Sorting: By Name");              break;
-            case SortingMode::SORT_NAME_DESC: showMessage("Sorting: By Name (desc.)");      break;
-            case SortingMode::SORT_TIME:      showMessage("Sorting: By Time");              break;
-            case SortingMode::SORT_TIME_DESC: showMessage("Sorting: By Time (desc.)");      break;
-            case SortingMode::SORT_SIZE:      showMessage("Sorting: By File Size");         break;
-            case SortingMode::SORT_SIZE_DESC: showMessage("Sorting: By File Size (desc.)"); break;
-        }
+    switch(mode) {
+        case SortingMode::SORT_NAME:      showMessage("Sorting: By Name");              break;
+        case SortingMode::SORT_NAME_DESC: showMessage("Sorting: By Name (desc.)");      break;
+        case SortingMode::SORT_TIME:      showMessage("Sorting: By Time");              break;
+        case SortingMode::SORT_TIME_DESC: showMessage("Sorting: By Time (desc.)");      break;
+        case SortingMode::SORT_SIZE:      showMessage("Sorting: By File Size");         break;
+        case SortingMode::SORT_SIZE_DESC: showMessage("Sorting: By File Size (desc.)"); break;
     }
 }
 
-void MW::setDirectoryPath(QString path) {
-    //closeImage();
+void MW::setDirectoryPath(const QString& path) {
     info.directoryPath = path;
-    info.directoryName = path.split("/").last();
-    folderView->setDirectoryPath(path);
+
+    qsizetype pos = path.lastIndexOf(u'/');
+    info.directoryName = (pos >= 0) ? path.mid(pos + 1) : path;
+
     onInfoUpdated();
 }
 
@@ -323,19 +286,17 @@ void MW::toggleFullscreenInfoBar() {
 }
 
 void MW::toggleImageInfoOverlay() {
-    if(centralWidget->currentViewMode() == MODE_FOLDERVIEW)
-        return;
     if(imageInfoOverlay->isHidden())
         imageInfoOverlay->show();
     else
         imageInfoOverlay->hide();
 }
 
-void MW::toggleRenameOverlay(QString currentName) {
+void MW::toggleRenameOverlay(const QString& currentName) {
     if(!renameOverlay)
         setupRenameOverlay();
     if(renameOverlay->isHidden()) {
-        renameOverlay->setBackdropEnabled((centralWidget->currentViewMode() == MODE_FOLDERVIEW));
+        renameOverlay->setBackdropEnabled(false);
         renameOverlay->setName(currentName);
         renameOverlay->show();
     } else {
@@ -347,8 +308,7 @@ void MW::toggleScalingFilter() {
     ScalingFilter configuredFilter = settings->scalingFilter();
     if(viewerWidget->scalingFilter() == configuredFilter) {
         setFilterNearest();
-    }
-    else {
+    } else {
         setFilter(configuredFilter);
     }
 }
@@ -367,25 +327,25 @@ void MW::setFilter(ScalingFilter filter) {
     QString filterName;
     switch (filter) {
         case QI_FILTER_NEAREST:
-            filterName = "nearest";
+            filterName = QStringLiteral("nearest");
             break;
         case ScalingFilter::QI_FILTER_BILINEAR:
-            filterName = "bilinear";
+            filterName = QStringLiteral("bilinear");
             break;
         case QI_FILTER_CV_BILINEAR_SHARPEN:
-            filterName = "bilinear + sharpen";
+            filterName = QStringLiteral("bilinear + sharpen");
             break;
         case QI_FILTER_CV_CUBIC:
-            filterName = "bicubic";
+            filterName = QStringLiteral("bicubic");
             break;
         case QI_FILTER_CV_CUBIC_SHARPEN:
-            filterName = "bicubic + sharpen";
+            filterName = QStringLiteral("bicubic + sharpen");
             break;
         default:
-            filterName = "configured " + QString::number(static_cast<int>(filter));
+            filterName = QStringLiteral("configured ") + QString::number(static_cast<int>(filter));
             break;
     }
-    showMessage("Filter " + filterName, 600);
+    showMessage(QStringLiteral("Filter %1").arg(filterName), 600);
     viewerWidget->setScalingFilter(filter);
 }
 
@@ -393,8 +353,8 @@ bool MW::isCropPanelActive() {
     return (activeSidePanel == SIDEPANEL_CROP);
 }
 
-void MW::onScalingFinished(std::unique_ptr<QPixmap> scaled) {
-    viewerWidget->onScalingFinished(std::move(scaled));
+void MW::onScalingFinished(const QPixmap& scaled) {
+    viewerWidget->onScalingFinished(scaled);
 }
 
 void MW::saveWindowGeometry() {
@@ -403,7 +363,6 @@ void MW::saveWindowGeometry() {
     settings->setMaximizedWindow(maximized);
 }
 
-// does not apply fullscreen; window size / maximized state only
 void MW::restoreWindowGeometry() {
     this->setGeometry(settings->windowGeometry());
     if(settings->maximizedWindow())
@@ -412,12 +371,13 @@ void MW::restoreWindowGeometry() {
 }
 
 void MW::updateCurrentDisplay() {
-#if QT_VERSION < QT_VERSION_CHECK(5, 14, 0)
-    currentDisplay = desktopWidget.screenNumber(this);
-#else
-    auto screens = qApp->screens();
-    currentDisplay = screens.indexOf(this->window()->screen());
-#endif
+    const auto& screens = qApp->screens();
+    int newDisplayIndex = static_cast<int>(screens.indexOf(window()->screen()));
+    
+    // 只在屏幕索引真正改变时更新
+    if (newDisplayIndex != currentDisplay && newDisplayIndex >= 0) {
+        currentDisplay = newDisplayIndex;
+    }
 }
 
 void MW::onWindowGeometryChanged() {
@@ -426,32 +386,41 @@ void MW::onWindowGeometryChanged() {
 }
 
 void MW::saveCurrentDisplay() {
-#if QT_VERSION < QT_VERSION_CHECK(5, 14, 0)
-    settings->setLastDisplay(desktopWidget.screenNumber(this));
-#else
-    settings->setLastDisplay(qApp->screens().indexOf(this->window()->screen()));
-#endif
+    // 直接使用 currentDisplay,它已经在 updateCurrentDisplay() 中更新
+    settings->setLastDisplay(currentDisplay);
 }
 
-//#############################################################
-//######################### EVENTS ############################
-//#############################################################
+void MW::showEvent(QShowEvent *event) {
+    FloatingWidgetContainer::showEvent(event);
+    if (!firstShowHandled) {
+        firstShowHandled = true;
+        QTimer::singleShot(0, this, [this] {
+            this->activateWindow();
+            if (viewerWidget && viewerWidget->isVisible()) {
+                viewerWidget->setFocus(Qt::OtherFocusReason);
+            }
+        });
+    }
+}
 
 void MW::mouseMoveEvent(QMouseEvent *event) {
     event->ignore();
 }
 
 bool MW::event(QEvent *event) {
-    // only save maximized state if we are already visible
-    // this filter out out events while the window is still being set up
-    if(event->type() == QEvent::WindowStateChange && this->isVisible() && !this->isFullScreen())
+    const auto type = event->type();
+
+    if(type == QEvent::WindowStateChange && isVisible() && !isFullScreen())
         maximized = isMaximized();
-    if(event->type() == QEvent::Move || event->type() == QEvent::Resize)
+
+    if(type == QEvent::Move || type == QEvent::Resize) {
+        // ⭐ 直接 restart，比 isActive 判断更平滑
         windowGeometryChangeTimer.start();
+    }
+
     return QWidget::event(event);
 }
 
-// hook up to actionManager
 void MW::keyPressEvent(QKeyEvent *event) {
     event->accept();
     actionManager->processEvent(event);
@@ -474,32 +443,33 @@ void MW::mouseReleaseEvent(QMouseEvent *event) {
 
 void MW::mouseDoubleClickEvent(QMouseEvent *event) {
     event->accept();
-    QMouseEvent *fakePressEvent = new QMouseEvent(
+    QMouseEvent fakePressEvent(
         QEvent::MouseButtonPress,
-        event->pos(),
+        event->position(),
+        event->scenePosition(),
+        event->globalPosition(),
         event->button(),
         event->buttons(),
-        event->modifiers()
+        event->modifiers(),
+        event->source()
     );
-    actionManager->processEvent(fakePressEvent);
+    actionManager->processEvent(&fakePressEvent);
     actionManager->processEvent(event);
 }
 
 void MW::close() {
     saveWindowGeometry();
     saveCurrentDisplay();
-    // try to close window sooner
-    // since qt6.3 QWidget::close() no longer works on hidden windows (bug?)
-#if QT_VERSION < QT_VERSION_CHECK(6, 3, 0)
-    this->hide();
-#endif
     if(copyOverlay)
         copyOverlay->saveSettings();
     QWidget::close();
 }
 
+void MW::minimize() {
+    showMinimized();
+}
+
 void MW::closeEvent(QCloseEvent *event) {
-    // catch the close event when user presses X on the window itself
     event->accept();
     actionManager->invokeAction("exit");
 }
@@ -531,65 +501,89 @@ void MW::showDefault() {
     }
 }
 
-void MW::showSaveDialog(QString filePath) {
+void MW::showSaveDialog(const QString& filePath) {
     QString newFilePath = getSaveFileName(filePath);
     if(!newFilePath.isEmpty())
         emit saveAsRequested(newFilePath);
 }
 
-QString MW::getSaveFileName(QString filePath) {
+QString MW::getSaveFileName(const QString & filePath) {
     docWidget->hideFloatingPanel();
-    QStringList filters;
-    // generate filter for writable images
-    // todo: some may need to be blacklisted
-    auto writerFormats = QImageWriter::supportedImageFormats();
-    if(writerFormats.contains("jpg"))  filters.append("JPEG (*.jpg *.jpeg *jpe *jfif)");
-    if(writerFormats.contains("png"))  filters.append("PNG (*.png)");
-    if(writerFormats.contains("webp")) filters.append("WebP (*.webp)");
-    // may not work..
-    if(writerFormats.contains("jp2"))  filters.append("JPEG 2000 (*.jp2 *.j2k *.jpf *.jpx *.jpm *.jpgx)");
-    if(writerFormats.contains("jxl"))  filters.append("JPEG-XL (*.jxl)");
-    if(writerFormats.contains("avif")) filters.append("AVIF (*.avif *.avifs)");
-    if(writerFormats.contains("tif"))  filters.append("TIFF (*.tif *.tiff)");
-    if(writerFormats.contains("bmp"))  filters.append("BMP (*.bmp)");
-#ifdef _WIN32
-    if(writerFormats.contains("ico"))  filters.append("Icon Files (*.ico)");
-#endif
-    if(writerFormats.contains("ppm"))  filters.append("PPM (*.ppm)");
-    if(writerFormats.contains("xbm"))  filters.append("XBM (*.xbm)");
-    if(writerFormats.contains("xpm"))  filters.append("XPM (*.xpm)");
-    if(writerFormats.contains("dds"))  filters.append("DDS (*.dds)");
-    if(writerFormats.contains("wbmp")) filters.append("WBMP (*.wbmp)");
-    // add everything else from imagewriter
-    for(auto fmt : writerFormats) {
-        if(filters.filter(fmt).isEmpty())
-            filters.append(fmt.toUpper() + " (*." + fmt + ")");
-    }
-    QString filterString = filters.join(";; ");
 
-    // find matching filter for the current image
-    QString selectedFilter = "JPEG (*.jpg *.jpeg *jpe *jfif)";
+    QStringList filters;
+    filters.reserve(20);
+
+    const auto writerFormats = QImageWriter::supportedImageFormats();
+
+    // ⭐ 关键优化：QSet 加速 contains
+    QSet<QByteArray> writerSet(writerFormats.begin(), writerFormats.end());
+
+    QSet<QString> addedFormats;
+    addedFormats.reserve(writerFormats.size());
+
+    auto addFilter = [&](const QByteArray& format, const QString& description) {
+        if(writerSet.contains(format)) {
+            filters.append(description);
+            addedFormats.insert(QString::fromUtf8(format));
+        }
+    };
+
+    addFilter("jpg",  u"JPEG (*.jpg *.jpeg *jpe *jfif)"_s);
+    addFilter("png",  u"PNG (*.png)"_s);
+    addFilter("webp", u"WebP (*.webp)"_s);
+    addFilter("jp2",  u"JPEG 2000 (*.jp2 *.j2k *.jpf *.jpx *.jpm *.jpgx)"_s);
+    addFilter("jxl",  u"JPEG-XL (*.jxl)"_s);
+    addFilter("avif", u"AVIF (*.avif *.avifs)"_s);
+    addFilter("tif",  u"TIFF (*.tif *.tiff)"_s);
+    addFilter("bmp",  u"BMP (*.bmp)"_s);
+#ifdef _WIN32
+    addFilter("ico",  u"Icon Files (*.ico)"_s);
+#endif
+    addFilter("ppm",  u"PPM (*.ppm)"_s);
+    addFilter("xbm",  u"XBM (*.xbm)"_s);
+    addFilter("xpm",  u"XPM (*.xpm)"_s);
+    addFilter("dds",  u"DDS (*.dds)"_s);
+    addFilter("wbmp", u"WBMP (*.wbmp)"_s);
+
+    for (const auto& format : writerFormats) {
+        QString fmtStr = QString::fromUtf8(format);
+        if (addedFormats.contains(fmtStr))
+            continue;
+
+        filters.append(fmtStr.toUpper() + u" (*." + fmtStr + u")");
+    }
+
+    QString filterString = filters.join(u";; "_s);
+    QString selectedFilter = u"JPEG-XL (*.jxl)"_s;
+
     QFileInfo fi(filePath);
-    for(auto filter : filters) {
-        if(filter.contains(fi.suffix().toLower())) {
+    QString suffix = fi.suffix().toLower();
+
+    for(const auto& filter : filters) {
+        if(filter.contains(suffix)) {
             selectedFilter = filter;
             break;
         }
     }
-    QString newFilePath = QFileDialog::getSaveFileName(this, tr("Save File as..."), filePath, filterString, &selectedFilter);
-    return newFilePath;
+
+    return QFileDialog::getSaveFileName(
+        this,
+        tr("Save File as..."),
+        filePath,
+        filterString,
+        &selectedFilter
+    );
 }
 
-void MW::showOpenDialog(QString path) {
+void MW::showOpenDialog(const QString& path) {
     docWidget->hideFloatingPanel();
-
     QFileDialog dialog(this);
     QStringList imageFilter;
     imageFilter.append(settings->supportedFormatsFilter());
-    imageFilter.append("All Files (*)");
+    imageFilter.append(u"All Files (*)"_s);
     dialog.setDirectory(path);
     dialog.setNameFilters(imageFilter);
-    dialog.setWindowTitle("Open image");
+    dialog.setWindowTitle(u"Open image"_s);
     dialog.setWindowModality(Qt::ApplicationModal);
     connect(&dialog, &QFileDialog::fileSelected, this, &MW::opened);
     dialog.exec();
@@ -601,16 +595,14 @@ void MW::showResizeDialog(QSize initialSize) {
     dialog.exec();
 }
 
-DialogResult MW::fileReplaceDialog(QString src, QString dst, FileReplaceMode mode, bool multiple) {
+DialogResult MW::fileReplaceDialog(const QString &source, const QString &target, FileReplaceMode mode, bool multiple) {
     FileReplaceDialog dialog(this);
     dialog.setModal(true);
-    dialog.setSource(src);
-    dialog.setDestination(dst);
+    dialog.setSource(source);
+    dialog.setDestination(target);
     dialog.setMode(mode);
     dialog.setMulti(multiple);
-
     dialog.exec();
-
     return dialog.getResult();
 }
 
@@ -636,24 +628,21 @@ void MW::triggerFullScreen() {
 }
 
 void MW::showFullScreen() {
-    //do not save immediately on application start
     if(!isHidden())
         saveWindowGeometry();
-    auto screens = qApp->screens();
-    // todo: why check the screen again?
-#if QT_VERSION < QT_VERSION_CHECK(5, 14, 0)
-    int _currentDisplay = desktopWidget.screenNumber(this);
-#else
-    int _currentDisplay = screens.indexOf(this->window()->screen());
-#endif
-    //move to target screen
+    
+    const auto& screens = qApp->screens();
+    // 优化：缓存 screen() 调用，但不更新 currentDisplay
+    auto* currentScreen = window()->screen();
+    int _currentDisplay = static_cast<int>(screens.indexOf(currentScreen));
+    
+    // 如果窗口当前所在屏幕与目标屏幕不一致，则移动到目标屏幕
     if(screens.count() > currentDisplay && currentDisplay != _currentDisplay) {
         this->move(screens.at(currentDisplay)->geometry().x(),
                    screens.at(currentDisplay)->geometry().y());
     }
+    
     QWidget::showFullScreen();
-    // try to repaint sooner
-    qApp->processEvents();
     emit fullscreenStateChanged(true);
 }
 
@@ -662,8 +651,7 @@ void MW::showWindowed() {
         QWidget::showNormal();
     restoreWindowGeometry();
     QWidget::show();
-    // try to repaint sooner
-    qApp->processEvents();
+    // 优化：移除 processEvents，依赖 Qt 自然事件循环
     emit fullscreenStateChanged(false);
 }
 
@@ -691,10 +679,14 @@ void MW::hideSaveOverlay() {
 }
 
 void MW::showChangelogWindow() {
+    if (changelogWindow.isNull())
+        changelogWindow = new ChangelogWindow(this);
     changelogWindow->show();
 }
 
-void MW::showChangelogWindow(QString text) {
+void MW::showChangelogWindow(const QString &text) {
+    if (changelogWindow.isNull())
+        changelogWindow = new ChangelogWindow(this);
     changelogWindow->setText(text);
     changelogWindow->show();
 }
@@ -708,19 +700,14 @@ void MW::triggerCropPanel() {
 }
 
 void MW::showCropPanel() {
-    if(centralWidget->currentViewMode() == MODE_FOLDERVIEW)
-        return;
-
     if(activeSidePanel != SIDEPANEL_CROP) {
         docWidget->hideFloatingPanel();
         sidePanel->setWidget(cropPanel);
         sidePanel->show();
         cropOverlay->show();
         activeSidePanel = SIDEPANEL_CROP;
-        // reset & lock zoom so CropOverlay won't go crazy
         viewerWidget->fitWindow();
         setInteractionEnabled(false);
-        // feed the panel current image info
         updateCropPanelData();
     }
 }
@@ -744,9 +731,6 @@ void MW::triggerCopyOverlay() {
         return;
     if(!copyOverlay)
         setupCopyOverlay();
-
-    if(centralWidget->currentViewMode() == MODE_FOLDERVIEW)
-        return;
     if(copyOverlay->operationMode() == OVERLAY_COPY) {
         copyOverlay->isHidden() ? copyOverlay->show() : copyOverlay->hide();
     } else {
@@ -760,9 +744,6 @@ void MW::triggerMoveOverlay() {
         return;
     if(!copyOverlay)
         setupCopyOverlay();
-
-    if(centralWidget->currentViewMode() == MODE_FOLDERVIEW)
-        return;
     if(copyOverlay->operationMode() == OVERLAY_MOVE) {
         copyOverlay->isHidden() ? copyOverlay->show() : copyOverlay->hide();
     } else {
@@ -771,7 +752,6 @@ void MW::triggerMoveOverlay() {
     }
 }
 
-// quit fullscreen or exit the program
 void MW::closeFullScreenOrExit() {
     if(this->isFullScreen()) {
         this->showWindowed();
@@ -780,8 +760,7 @@ void MW::closeFullScreenOrExit() {
     }
 }
 
-// todo: this is crap, use shared state object
-void MW::setCurrentInfo(int _index, int _fileCount, QString _filePath, QString _fileName, QSize _imageSize, qint64 _fileSize, bool slideshow, bool shuffle, bool edited) {
+void MW::setCurrentInfo(int _index, int _fileCount, const QString& _filePath, const QString& _fileName, QSize _imageSize, qint64 _fileSize, bool slideshow, bool shuffle, bool edited) {
     info.index = _index;
     info.fileCount = _fileCount;
     info.fileName = _fileName;
@@ -794,89 +773,141 @@ void MW::setCurrentInfo(int _index, int _fileCount, QString _filePath, QString _
     onInfoUpdated();
 }
 
-// todo: nuke and rewrite
-void MW::onInfoUpdated() {
-    QString posString;
-    if(info.fileCount)
-        posString = "[ " + QString::number(info.index + 1) + "/" + QString::number(info.fileCount) + " ]";
-    QString resString;
-    if(info.imageSize.width())
-        resString = QString::number(info.imageSize.width()) + " x " + QString::number(info.imageSize.height());
-    QString sizeString;
-    if(info.fileSize)
-        sizeString = this->locale().formattedDataSize(info.fileSize, 1);
-
-    if(renameOverlay)
-        renameOverlay->setName(info.fileName);
+QString MW::calculateWindowTitle() {
+    if(info.fileName.isEmpty()) {
+        return qApp->applicationName();
+    }
 
     QString windowTitle;
-    if(centralWidget->currentViewMode() == MODE_FOLDERVIEW) {
-        windowTitle = tr("Folder view");
-        infoBarFullscreen->setInfo("", tr("No file opened."), "");
-        infoBarWindowed->setInfo("", tr("No file opened."), "");
-    } else if(info.fileName.isEmpty()) {
-        windowTitle = qApp->applicationName();
-        infoBarFullscreen->setInfo("", tr("No file opened."), "");
-        infoBarWindowed->setInfo("", tr("No file opened."), "");
-    } else {
-        windowTitle = info.fileName;
-        if(settings->windowTitleExtendedInfo()) {
-            windowTitle.prepend(posString + "  ");
-            if(!resString.isEmpty())
-                windowTitle.append("  -  " + resString);
-            if(!sizeString.isEmpty())
-                windowTitle.append("  -  " + sizeString);
+    windowTitle.reserve(128); // ⭐ 避免反复 realloc
+
+    // 预取状态（避免重复调用）
+    const bool zoomLock = viewerWidget->lockZoomEnabled();
+    const bool viewLock = viewerWidget->lockViewEnabled();
+
+    if(settings->windowTitleExtendedInfo()) {
+        if(info.fileCount) {
+            windowTitle += u"[ "_s
+                         + QString::number(info.index + 1)
+                         + u"/"_s
+                         + QString::number(info.fileCount)
+                         + u" ]  "_s;
+        }
+    }
+
+    windowTitle += info.fileName;
+
+    if(settings->windowTitleExtendedInfo()) {
+        if(info.imageSize.width()) {
+            windowTitle += u"  -  "_s
+                         + QString::number(info.imageSize.width())
+                         + u" x "_s
+                         + QString::number(info.imageSize.height());
         }
 
-        // toggleable states
-        QString states;
-        if(info.slideshow)
-            states.append(" [slideshow]");
-        if(info.shuffle)
-            states.append(" [shuffle]");
-        if(viewerWidget->lockZoomEnabled())
-            states.append(" [zoom lock]");
-        if(viewerWidget->lockViewEnabled())
-            states.append(" [view lock]");
-
-        if(!settings->infoBarWindowed() && !states.isEmpty())
-            windowTitle.append(" -" + states);
-        if(info.edited)
-            windowTitle.prepend("* ");
-
-        infoBarFullscreen->setInfo(posString, info.fileName + (info.edited ? "  *" : ""), resString + "  " + sizeString);
-        infoBarWindowed->setInfo(posString, info.fileName + (info.edited ? "  *" : ""), resString + "  " + sizeString + " " + states);
+        if(info.fileSize) {
+            windowTitle += u"  -  "_s
+                         + locale().formattedDataSize(info.fileSize, 1);
+        }
     }
-    setWindowTitle(windowTitle);
+
+    QString states;
+    states.reserve(64);
+
+    if(info.slideshow) states += u" [slideshow]"_s;
+    if(info.shuffle)   states += u" [shuffle]"_s;
+    if(zoomLock)       states += u" [zoom lock]"_s;
+    if(viewLock)       states += u" [view lock]"_s;
+
+    if(!settings->infoBarWindowed() && !states.isEmpty()) {
+        windowTitle += u" -"_s + states;
+    }
+
+    if(info.edited) {
+        windowTitle.prepend(u"* "_s); // 这里 prepend 影响很小（短字符串）
+    }
+
+    return windowTitle;
 }
 
-// TODO!!! buffer this in mw
-void MW::setExifInfo(QMap<QString, QString> info) {
+void MW::calculateInfoBarContent(QString& infoText, QString& sizeText) {
+    if(info.fileName.isEmpty()) {
+        infoText = tr("No file opened.");
+        sizeText.clear();
+        return;
+    }
+
+    const bool zoomLock = viewerWidget->lockZoomEnabled();
+    const bool viewLock = viewerWidget->lockViewEnabled();
+
+    infoText = info.fileName;
+    if(info.edited)
+        infoText += u"  *"_s;
+
+    QString resString;
+    if(info.imageSize.width()) {
+        resString = QString::number(info.imageSize.width())
+                  + u" x "_s
+                  + QString::number(info.imageSize.height());
+    }
+
+    QString sizeString;
+    if(info.fileSize)
+        sizeString = locale().formattedDataSize(info.fileSize, 1);
+
+    sizeText.clear();
+    sizeText.reserve(resString.size() + sizeString.size() + 32);
+
+    sizeText += resString;
+    if(!resString.isEmpty() && !sizeString.isEmpty())
+        sizeText += u"  "_s;
+    sizeText += sizeString;
+
+    QString states;
+    states.reserve(64);
+
+    if(info.slideshow) states += u" [slideshow]"_s;
+    if(info.shuffle)   states += u" [shuffle]"_s;
+    if(zoomLock)       states += u" [zoom lock]"_s;
+    if(viewLock)       states += u" [view lock]"_s;
+
+    if(!settings->infoBarWindowed() && !states.isEmpty())
+        sizeText += u" "_s + states;
+}
+
+void MW::onInfoUpdated() {
+    if(renameOverlay)
+        renameOverlay->setName(info.fileName);
+    
+    setWindowTitle(calculateWindowTitle());
+    
+    QString infoText, sizeText;
+    calculateInfoBarContent(infoText, sizeText);
+    
+    QString posString;
+    if(info.fileCount)
+        posString = u"[ %1/%2 ]"_s.arg(info.index + 1).arg(info.fileCount);
+    
+    infoBarFullscreen->setInfo(posString, infoText, sizeText);
+    infoBarWindowed->setInfo(posString, infoText, sizeText);
+}
+
+void MW::setExifInfo(const QHash<QString, QString> &info) {
+    m_exifInfo = info;
     if(imageInfoOverlay)
         imageInfoOverlay->setExifInfo(info);
 }
 
-std::shared_ptr<FolderViewProxy> MW::getFolderView() {
-    return folderView;
-}
-
-std::shared_ptr<ThumbnailStripProxy> MW::getThumbnailPanel() {
-    return docWidget->thumbPanel();
-}
-
-// todo: this is crap
-void MW::showMessageDirectory(QString dirName) {
+void MW::showMessageDirectory(const QString& dirName) {
     floatingMessage->showMessage(dirName, FloatingMessageIcon::ICON_DIRECTORY, 1700);
 }
 
 void MW::showMessageDirectoryEnd() {
-    // TODO replace with something nicer (integrate with click overlay?)
-    //floatingMessage->showMessage("", FloatingWidgetPosition::RIGHT, FloatingMessageIcon::ICON_RIGHT_EDGE, 400);
+    // TODO replace with something nicer
 }
 
 void MW::showMessageDirectoryStart() {
-    // TODO replace with something nicer (integrate with click overlay?)
-    //floatingMessage->showMessage("", FloatingWidgetPosition::LEFT, FloatingMessageIcon::ICON_LEFT_EDGE, 400);
+    // TODO replace with something nicer
 }
 
 void MW::showMessageFitWindow() {
@@ -891,27 +922,27 @@ void MW::showMessageFitOriginal() {
     floatingMessage->showMessage(tr("Fit 1:1"), FloatingMessageIcon::NO_ICON, 350);
 }
 
-void MW::showMessage(QString text) {
-    floatingMessage->showMessage(text,  FloatingMessageIcon::NO_ICON, 1500);
+void MW::showMessage(const QString& text) {
+    floatingMessage->showMessage(text, FloatingMessageIcon::NO_ICON, 1500);
 }
 
-void MW::showMessage(QString text, int duration) {
+void MW::showMessage(const QString& text, int duration) {
     floatingMessage->showMessage(text, FloatingMessageIcon::NO_ICON, duration);
 }
 
-void MW::showMessageSuccess(QString text) {
-    floatingMessage->showMessage(text,  FloatingMessageIcon::ICON_SUCCESS, 1500);
+void MW::showMessageSuccess(const QString& text) {
+    floatingMessage->showMessage(text, FloatingMessageIcon::ICON_SUCCESS, 1500);
 }
 
-void MW::showWarning(QString text) {
-    floatingMessage->showMessage(text,  FloatingMessageIcon::ICON_WARNING, 1500);
+void MW::showWarning(const QString& text) {
+    floatingMessage->showMessage(text, FloatingMessageIcon::ICON_WARNING, 1500);
 }
 
-void MW::showError(QString text) {
-    floatingMessage->showMessage(text,  FloatingMessageIcon::ICON_ERROR, 2800);
+void MW::showError(const QString& text) {
+    floatingMessage->showMessage(text, FloatingMessageIcon::ICON_ERROR, 2800);
 }
 
-bool MW::showConfirmation(QString title, QString msg) {
+bool MW::showConfirmation(const QString& title, const QString& msg) {
     QMessageBox msgBox(this);
     msgBox.setWindowTitle(title);
     msgBox.setText(msg);
@@ -920,10 +951,7 @@ bool MW::showConfirmation(QString title, QString msg) {
     msgBox.addButton(QMessageBox::No);
     msgBox.setDefaultButton(QMessageBox::Yes);
     msgBox.setModal(true);
-    if(msgBox.exec() == QMessageBox::Yes)
-        return true;
-    else
-        return false;
+    return msgBox.exec() == QMessageBox::Yes;
 }
 
 void MW::readSettings() {
@@ -932,7 +960,6 @@ void MW::readSettings() {
     adaptToWindowState();
 }
 
-// todo: remove/rename?
 void MW::applyWindowedBackground() {
 #ifdef USE_KDE_BLUR
     QWindow* window = this->windowHandle();
@@ -953,51 +980,44 @@ void MW::applyFullscreenBackground() {
 #endif
 }
 
-// changes ui elements according to fullscreen state
 void MW::adaptToWindowState() {
     docWidget->hideFloatingPanel();
-    if(isFullScreen()) { //-------------------------------------- fullscreen ---
+    if(isFullScreen()) {
         applyFullscreenBackground();
         infoBarWindowed->hide();
-
         if(showInfoBarFullscreen)
             infoBarFullscreen->showWhenReady();
         else
-            infoBarFullscreen->hide();    
-
+            infoBarFullscreen->hide();
         auto pos = settings->panelPosition();
         if(!settings->panelEnabled() || pos == PANEL_BOTTOM || pos == PANEL_LEFT)
             controlsOverlay->show();
         else
             controlsOverlay->hide();
-    } else { //------------------------------------------------------ window ---
+    } else {
         applyWindowedBackground();
         infoBarFullscreen->hide();
-
         if(showInfoBarWindowed)
             infoBarWindowed->show();
         else
             infoBarWindowed->hide();
-
         controlsOverlay->hide();
     }
-    folderView->onFullscreenModeChanged(isFullScreen());
     docWidget->onFullscreenModeChanged(isFullScreen());
     viewerWidget->onFullscreenModeChanged(isFullScreen());
 }
 
 void MW::paintEvent(QPaintEvent *event) {
     QPainter p(this);
-    p.fillRect(rect(), Qt::black);
-    FloatingWidgetContainer::paintEvent(event);
+
+    // ⭐ 第一帧就强制填满（关键）
+    p.fillRect(rect(), QColor(0x1a, 0x1a, 0x1a));
+
+    // 再让子控件绘制
+    QWidget::paintEvent(event);
 }
 
 void MW::leaveEvent(QEvent *event) {
     QWidget::leaveEvent(event);
     docWidget->hideFloatingPanel(true);
 }
-
-// block native tab-switching so we can use it in shortcuts
-//bool MW::focusNextPrevChild(bool) {
-//    return false;
-//}

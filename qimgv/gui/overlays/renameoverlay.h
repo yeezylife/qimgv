@@ -22,7 +22,7 @@ public:
     ~RenameOverlay();
 
 public slots:
-    void setName(QString name);
+    void setName(const QString &name);
     void setBackdropEnabled(bool mode);
     void show();
     void hide();
@@ -42,6 +42,6 @@ private:
     Ui::RenameOverlay *ui;
     bool backdrop = false;
     QString origName;
-    QList<QString> keyFilter;
+    QSet<QString> keyFilter;
     void selectName();
 };

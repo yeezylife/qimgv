@@ -1,6 +1,5 @@
 #pragma once
 
-#include <QObject>
 #include <QWidget>
 
 class SidePanelWidget : public QWidget
@@ -8,9 +7,8 @@ class SidePanelWidget : public QWidget
     Q_OBJECT
 public:
     explicit SidePanelWidget(QWidget *parent = nullptr);
-
-signals:
+    virtual ~SidePanelWidget() = default;
 
 public slots:
-    virtual void show() = 0;
+    virtual void show();
 };

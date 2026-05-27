@@ -8,6 +8,12 @@ SettingsDialog::SettingsDialog(QWidget *parent) :
     ui->setupUi(this);
     this->setWindowTitle(tr("Preferences — ") + qApp->applicationName());
 
+    initializeLanguageMap();
+    setupColorSchemeConnections();
+    setupRadioGroups();
+    setupSidebar();
+    
+    // UI 初始化
     ui->shortcutsTableWidget->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);   
     ui->aboutAppTextBrowser->viewport()->setAutoFillBackground(false);
     ui->versionLabel->setText("" + QApplication::applicationVersion());
@@ -15,6 +21,61 @@ SettingsDialog::SettingsDialog(QWidget *parent) :
     ui->appIconLabel->setPixmap(QIcon(":/res/icons/common/logo/app/22.png").pixmap(22,22));
     ui->qtIconLabel->setPixmap(QIcon(":/res/icons/common/logo/3rdparty/qt22.png").pixmap(22,16));
 
+    // 颜色选择器描述
+    ui->colorSelectorAccent->setDescription(tr("Accent color"));
+    ui->colorSelectorBackground->setDescription(tr("Windowed mode background"));
+    ui->colorSelectorFullscreen->setDescription(tr("Fullscreen mode background"));
+    ui->colorSelectorText->setDescription(tr("Text color"));
+    ui->colorSelectorWidget->setDescription(tr("Widget background"));
+    ui->colorSelectorWidgetBorder->setDescription(tr("Widget border"));
+    ui->colorSelectorOverlay->setDescription(tr("Overlay background"));
+    ui->colorSelectorOverlayText->setDescription(tr("Overlay text"));
+    ui->colorSelectorScrollbar->setDescription(tr("Scrollbars"));
+
+#ifndef USE_KDE_BLUR
+    ui->blurBackgroundCheckBox->setEnabled(false);
+#endif
+
+#ifndef USE_MPV
+    ui->videoPlaybackGroup->setEnabled(false);
+#endif
+
+#ifdef USE_OPENCV
+    ui->scalingQualityComboBox->addItem("Bilinear+sharpen (OpenCV)");
+    ui->scalingQualityComboBox->addItem("Bicubic (OpenCV)");
+    ui->scalingQualityComboBox->addItem("Bicubic+sharpen (OpenCV)");
+#endif
+
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+    ui->memoryLimitSpinBox->setEnabled(false);
+    ui->memoryLimitLabel->setEnabled(false);
+#endif
+
+    if(!settings->supportedFormats().contains("jxl"))
+        ui->animatedJxlCheckBox->hide();
+
+    connect(this, &SettingsDialog::settingsChanged, settings, &Settings::sendChangeNotification);
+    readSettings();
+
+    adjustSizeToContents();
+}
+//------------------------------------------------------------------------------
+SettingsDialog::~SettingsDialog() {
+    delete ui;
+}
+//------------------------------------------------------------------------------
+void SettingsDialog::initializeLanguageMap() {
+    // readable language names
+    langs.insert("en_US", "English");
+    langs.insert("zh_CN", "简体中文");
+    // fill langs combobox, sorted by locale
+    ui->langComboBox->addItems(langs.values());
+    // insert system language entry manually at the beginning
+    langs.insert("system", "System language");
+    ui->langComboBox->insertItem(0, "System language");
+}
+//------------------------------------------------------------------------------
+void SettingsDialog::setupColorSchemeConnections() {
     // fake combobox that acts as a menu button
     // less code than using pushbutton with menu
     // will be replaced with something custom later
@@ -27,6 +88,7 @@ SettingsDialog::SettingsDialog(QWidget *parent) :
             case 1: setColorScheme(ThemeStore::colorScheme(COLORS_DARK));     settings->setColorTid(COLORS_DARK);     break;
             case 2: setColorScheme(ThemeStore::colorScheme(COLORS_DARKBLUE)); settings->setColorTid(COLORS_DARKBLUE); break;
             case 3: setColorScheme(ThemeStore::colorScheme(COLORS_LIGHT));    settings->setColorTid(COLORS_LIGHT);    break;
+            default: break;
         }
     });
 
@@ -50,46 +112,9 @@ SettingsDialog::SettingsDialog(QWidget *parent) :
         setColorScheme(ThemeStore::colorScheme(COLORS_CUSTOMIZED));
         settings->setColorTid(COLORS_CUSTOMIZED);
     });
-
-    ui->colorSelectorAccent->setDescription(tr("Accent color"));
-    ui->colorSelectorBackground->setDescription(tr("Windowed mode background"));
-    ui->colorSelectorFullscreen->setDescription(tr("Fullscreen mode background"));
-    ui->colorSelectorFolderview->setDescription(tr("FolderView background"));
-    ui->colorSelectorFolderviewPanel->setDescription(tr("FolderView top panel"));
-    ui->colorSelectorText->setDescription(tr("Text color"));
-    ui->colorSelectorWidget->setDescription(tr("Widget background"));
-    ui->colorSelectorWidgetBorder->setDescription(tr("Widget border"));
-    ui->colorSelectorOverlay->setDescription(tr("Overlay background"));
-    ui->colorSelectorOverlayText->setDescription(tr("Overlay text"));
-    ui->colorSelectorScrollbar->setDescription(tr("Scrollbars"));
-
-#ifndef USE_KDE_BLUR
-    ui->blurBackgroundCheckBox->setEnabled(false);
-#endif
-
-#ifndef USE_MPV
-    ui->videoPlaybackGroup->setEnabled(false);
-    //ui->novideoInfoLabel->setHidden(false);
-#else
-    //ui->novideoInfoLabel->setHidden(true);
-#endif
-
-#ifdef USE_OPENCV
-    ui->scalingQualityComboBox->addItem("Bilinear+sharpen (OpenCV)");
-    ui->scalingQualityComboBox->addItem("Bicubic (OpenCV)");
-    ui->scalingQualityComboBox->addItem("Bicubic+sharpen (OpenCV)");
-#endif
-
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-    ui->memoryLimitSpinBox->setEnabled(false);
-    ui->memoryLimitLabel->setEnabled(false);
-#endif
-
-    if(!settings->supportedFormats().contains("jxl"))
-        ui->animatedJxlCheckBox->hide();
-
-    setupSidebar();
-
+}
+//------------------------------------------------------------------------------
+void SettingsDialog::setupRadioGroups() {
     // setup radioBtn groups
     fitModeGrp.addButton(ui->fitModeWindow);
     fitModeGrp.addButton(ui->fitModeWidth);
@@ -101,30 +126,6 @@ SettingsDialog::SettingsDialog(QWidget *parent) :
     zoomIndGrp.addButton(ui->zoomIndicatorAuto);
     zoomIndGrp.addButton(ui->zoomIndicatorOff);
     zoomIndGrp.addButton(ui->zoomIndicatorOn);
-
-    // readable language names
-    langs.insert("de_DE", "Deutsch");
-    langs.insert("en_US", "English");
-    langs.insert("es_ES", "Español");
-    langs.insert("fr_FR", "Français");
-    langs.insert("ja_JP", "日本語");
-    langs.insert("tr_TR", "Türkçe");
-    langs.insert("uk_UA", "Українська");
-    langs.insert("zh_CN", "简体中文");
-    // fill langs combobox, sorted by locale
-    ui->langComboBox->addItems(langs.values());
-    // insert system language entry manually at the beginning
-    langs.insert("system", "System language");
-    ui->langComboBox->insertItem(0, "System language");
-
-    connect(this, &SettingsDialog::settingsChanged, settings, &Settings::sendChangeNotification);
-    readSettings();
-
-    adjustSizeToContents();
-}
-//------------------------------------------------------------------------------
-SettingsDialog::~SettingsDialog() {
-    delete ui;
 }
 //------------------------------------------------------------------------------
 // an attempt to force minimum width to fit contents
@@ -133,10 +134,7 @@ void SettingsDialog::adjustSizeToContents() {
     ui->gridLayout->activate();
     ui->horizontalLayout_28->activate();
     ui->horizontalLayout_19->activate();
-    ui->gridLayout_3->activate();
     ui->horizontalLayout_18->activate();
-    ui->gridLayout_4->activate();
-    ui->horizontalLayout_24->activate();
     ui->gridLayout_5->activate();
     ui->slideshowGroupContents->activate();
     ui->scrollAreaWidgetContents->layout()->activate();
@@ -156,7 +154,6 @@ void SettingsDialog::adjustSizeToContents() {
     //qDebug() << "scrollarea:" << ui->scrollArea->sizeHint() << ui->scrollArea->minimumSizeHint() << ui->scrollArea->size();
     //qDebug() << "scrollareawidget:" << ui->scrollAreaWidgetContents->sizeHint() << ui->scrollAreaWidgetContents->minimumSizeHint() << ui->scrollAreaWidgetContents->size();
     //qDebug() << "grid" << ui->gridLayout_15->sizeHint();
-    //qDebug() << "wtf" << ui->startInFolderViewCheckBox->sizeHint() << ui->startInFolderViewCheckBox->minimumSizeHint();
 }
 //------------------------------------------------------------------------------
 void SettingsDialog::resetToDesktopTheme() {
@@ -173,14 +170,9 @@ void SettingsDialog::readSettings() {
     ui->videoPlaybackCheckBox->setChecked(settings->videoPlayback());
     ui->videoPlaybackGroupContents->setEnabled(settings->videoPlayback());
     ui->playSoundsCheckBox->setChecked(settings->playVideoSounds());
-    ui->enablePanelCheckBox->setChecked(settings->panelEnabled());
-    ui->thumbnailPanelGroupContents->setEnabled(settings->panelEnabled());
-    ui->panelFullscreenOnlyCheckBox->setChecked(settings->panelFullscreenOnly());
-    ui->squareThumbnailsCheckBox->setChecked(settings->squareThumbnails());
     ui->transparencyGridCheckBox->setChecked(settings->transparencyGrid());
     ui->enableSmoothScrollCheckBox->setChecked(settings->enableSmoothScroll());
     ui->usePreloaderCheckBox->setChecked(settings->usePreloader());
-    ui->useThumbnailCacheCheckBox->setChecked(settings->useThumbnailCache());
     ui->smoothUpscalingCheckBox->setChecked(settings->smoothUpscaling());
     ui->expandImageCheckBox->setChecked(settings->expandImage());
     ui->expandImagesGroupContents->setEnabled(settings->expandImage());
@@ -196,7 +188,6 @@ void SettingsDialog::readSettings() {
     ui->clickableEdgesCheckBox->setChecked(settings->clickableEdges());
     ui->clickableEdgesVisibleCheckBox->setChecked(settings->clickableEdgesVisible());
     ui->clickableEdgesVisibleCheckBox->setEnabled(settings->clickableEdges());
-    ui->showHiddenFilesCheckBox->setChecked(settings->showHiddenFiles());
 
     if(settings->zoomIndicatorMode() == INDICATOR_ENABLED)
         ui->zoomIndicatorOn->setChecked(true);
@@ -218,21 +209,10 @@ void SettingsDialog::readSettings() {
     ui->slideshowIntervalSpinBox->setValue(settings->slideshowInterval());
     ui->imageScrollingComboBox->setCurrentIndex(settings->imageScrolling());
     ui->saveOverlayCheckBox->setChecked(settings->showSaveOverlay());
-    ui->unloadThumbsCheckBox->setChecked(settings->unloadThumbs());
-    if(settings->thumbPanelStyle() == TH_PANEL_SIMPLE)
-        ui->thumbStyleSimple->setChecked(true);
-    else
-        ui->thumbStyleExtended->setChecked(true);
     ui->animatedJxlCheckBox->setChecked(settings->jxlAnimation());
     ui->autoResizeWindowCheckBox->setChecked(settings->autoResizeWindow());
-    ui->panelCenterSelectionCheckBox->setChecked(settings->panelCenterSelection());
     ui->useFixedZoomLevelsCheckBox->setChecked(settings->useFixedZoomLevels());
     ui->zoomLevels->setText(settings->zoomLevels());
-
-    if(settings->defaultViewMode() == MODE_FOLDERVIEW)
-        ui->startInFolderViewCheckBox->setChecked(true);
-    else
-        ui->startInFolderViewCheckBox->setChecked(false);
 
     if(settings->folderEndAction() == FOLDER_END_NO_ACTION)
         ui->folderEndNoAction->setChecked(true);
@@ -249,7 +229,7 @@ void SettingsDialog::readSettings() {
     ui->mouseScrollingSpeedSlider->setValue(static_cast<int>((settings->mouseScrollingSpeed() - 0.5f) / 0.25f));
     onMouseScrollingSpeedSliderChanged(ui->mouseScrollingSpeedSlider->value());
 
-    ui->autoResizeLimitSlider->setValue(static_cast<int>(settings->autoResizeLimit() / 5.f));
+    ui->autoResizeLimitSlider->setValue(static_cast<int>(settings->autoResizeLimit()) / 5);
     onAutoResizeLimitSliderChanged(ui->autoResizeLimitSlider->value());
 
     ui->JPEGQualitySlider->setValue(settings->JPEGSaveQuality());
@@ -257,10 +237,6 @@ void SettingsDialog::readSettings() {
 
     ui->expandLimitSlider->setValue(settings->expandLimit());
     onExpandLimitSliderChanged(ui->expandLimitSlider->value());
-
-    // thumbnailer threads
-    ui->thumbnailerThreadsSlider->setValue(settings->thumbnailerThreadCount());
-    onThumbnailerThreadsSliderChanged(ui->thumbnailerThreadsSlider->value());
 
     ui->memoryLimitSpinBox->setValue(settings->memoryAllocationLimit());
 
@@ -284,12 +260,6 @@ void SettingsDialog::readSettings() {
     // ##### UI #####
     ui->scalingQualityComboBox->setCurrentIndex(settings->scalingFilter());
     ui->fullscreenCheckBox->setChecked(settings->fullscreenMode());
-    ui->pinPanelCheckBox->setChecked(settings->panelPinned());
-    ui->panelPositionComboBox->setCurrentIndex(settings->panelPosition());
-
-    // reduce by 10x to have nice granular control in qslider
-    ui->panelSizeSlider->setValue(settings->panelPreviewsSize() / 10);
-
     ui->useSystemColorsCheckBox->setChecked(settings->useSystemColorScheme());
     ui->modifySystemSchemeLabel->setVisible(settings->useSystemColorScheme());
     ui->themeSelectorComboBox->setEnabled(!settings->useSystemColorScheme());
@@ -321,14 +291,9 @@ void SettingsDialog::saveSettings() {
 
     settings->setVideoPlayback(ui->videoPlaybackCheckBox->isChecked());
     settings->setPlayVideoSounds(ui->playSoundsCheckBox->isChecked());
-    settings->setPanelEnabled(ui->enablePanelCheckBox->isChecked());
-    settings->setPanelFullscreenOnly(ui->panelFullscreenOnlyCheckBox->isChecked());
-    settings->setSquareThumbnails(ui->squareThumbnailsCheckBox->isChecked());
     settings->setTransparencyGrid(ui->transparencyGridCheckBox->isChecked());
-    settings->setShowHiddenFiles(ui->showHiddenFilesCheckBox->isChecked());
     settings->setEnableSmoothScroll(ui->enableSmoothScrollCheckBox->isChecked());
     settings->setUsePreloader(ui->usePreloaderCheckBox->isChecked());
-    settings->setUseThumbnailCache(ui->useThumbnailCacheCheckBox->isChecked());
     settings->setSmoothUpscaling(ui->smoothUpscalingCheckBox->isChecked());
     settings->setExpandImage(ui->expandImageCheckBox->isChecked());
     settings->setSmoothAnimatedImages(ui->smoothAnimatedImagesCheckBox->isChecked());
@@ -364,11 +329,6 @@ void SettingsDialog::saveSettings() {
 
     settings->setSlideshowInterval(ui->slideshowIntervalSpinBox->value());
 
-    if(ui->startInFolderViewCheckBox->isChecked())
-        settings->setDefaultViewMode(MODE_FOLDERVIEW);
-    else
-        settings->setDefaultViewMode(MODE_DOCUMENT);
-
     if(ui->folderEndNoAction->isChecked())
         settings->setFolderEndAction(FOLDER_END_NO_ACTION);
     else if(ui->folderEndLoop->isChecked())
@@ -380,29 +340,16 @@ void SettingsDialog::saveSettings() {
     settings->setScalingFilter(static_cast<ScalingFilter>(ui->scalingQualityComboBox->currentIndex()));
     settings->setImageScrolling(static_cast<ImageScrolling>(ui->imageScrollingComboBox->currentIndex()));
     settings->setShowSaveOverlay(ui->saveOverlayCheckBox->isChecked());
-    settings->setUnloadThumbs(ui->unloadThumbsCheckBox->isChecked());
-    if(ui->thumbStyleSimple->isChecked())
-        settings->setThumbPanelStyle(TH_PANEL_SIMPLE);
-    else
-        settings->setThumbPanelStyle(TH_PANEL_EXTENDED);
     settings->setJxlAnimation(ui->animatedJxlCheckBox->isChecked());
     settings->setAutoResizeWindow(ui->autoResizeWindowCheckBox->isChecked());
-    settings->setPanelCenterSelection(ui->panelCenterSelectionCheckBox->isChecked());
     settings->setUseFixedZoomLevels(ui->useFixedZoomLevelsCheckBox->isChecked());
     settings->setZoomLevels(ui->zoomLevels->text());
 
-    settings->setPanelPinned(ui->pinPanelCheckBox->isChecked());
-    int panelPos = ui->panelPositionComboBox->currentIndex();
-    settings->setPanelPosition(static_cast<PanelPosition>(panelPos));
-
-    settings->setPanelPreviewsSize(ui->panelSizeSlider->value() * 10);
-
     settings->setJPEGSaveQuality(ui->JPEGQualitySlider->value());
-    settings->setZoomStep(static_cast<qreal>(ui->zoomStepSlider->value() / 100.f));
-    settings->setMouseScrollingSpeed(static_cast<qreal>(0.5f + (ui->mouseScrollingSpeedSlider->value() * 0.25f)));
+    settings->setZoomStep(static_cast<float>(qreal(ui->zoomStepSlider->value()) / qreal(100)));
+    settings->setMouseScrollingSpeed(static_cast<float>(qreal(0.5) + (qreal(ui->mouseScrollingSpeedSlider->value()) * qreal(0.25))));
     settings->setAutoResizeLimit(ui->autoResizeLimitSlider->value() * 5);
     settings->setExpandLimit(ui->expandLimitSlider->value());
-    settings->setThumbnailerThreadCount(ui->thumbnailerThreadsSlider->value());
     settings->setMemoryAllocationLimit(ui->memoryLimitSpinBox->value());
 
     settings->setUseSystemColorScheme(ui->useSystemColorsCheckBox->isChecked());
@@ -436,8 +383,6 @@ void SettingsDialog::setColorScheme(ColorScheme colors) {
     ui->colorSelectorAccent->setColor(colors.accent);
     ui->colorSelectorBackground->setColor(colors.background);
     ui->colorSelectorFullscreen->setColor(colors.background_fullscreen);
-    ui->colorSelectorFolderview->setColor(colors.folderview);
-    ui->colorSelectorFolderviewPanel->setColor(colors.folderview_topbar);
     ui->colorSelectorText->setColor(colors.text);
     ui->colorSelectorIcons->setColor(colors.icons);
     ui->colorSelectorWidget->setColor(colors.widget);
@@ -453,8 +398,6 @@ void SettingsDialog::saveColorScheme() {
     base.accent = ui->colorSelectorAccent->color();
     base.background = ui->colorSelectorBackground->color();
     base.background_fullscreen = ui->colorSelectorFullscreen->color();
-    base.folderview = ui->colorSelectorFolderview->color();
-    base.folderview_topbar = ui->colorSelectorFolderviewPanel->color();
     base.text = ui->colorSelectorText->color();
     base.icons = ui->colorSelectorIcons->color();
     base.widget = ui->colorSelectorWidget->color();
@@ -469,22 +412,30 @@ void SettingsDialog::saveColorScheme() {
 void SettingsDialog::readShortcuts() {
     ui->shortcutsTableWidget->clearContents();
     ui->shortcutsTableWidget->setRowCount(0);
-    const QMap<QString, QString> shortcuts = actionManager->allShortcuts();
+    shortcutToRowMap.clear();
+    const QMap<QString, QString> &shortcuts = actionManager->allShortcuts();
+    shortcutToRowMap.reserve(shortcuts.size());
     QMapIterator<QString, QString> i(shortcuts);
     while(i.hasNext()) {
         i.next();
         addShortcutToTable(i.value(), i.key());
     }
+    // sort once after loading all shortcuts instead of sorting on each add
+    ui->shortcutsTableWidget->sortByColumn(0, Qt::AscendingOrder);
 }
 //------------------------------------------------------------------------------
 void SettingsDialog::readScripts() {
     ui->scriptsListWidget->clear();
-    const QMap<QString, Script> scripts = scriptManager->allScripts();
-    QMapIterator<QString, Script> i(scripts);
+    scriptToRowMap.clear();
+    const QHash<QString, Script> &scripts = scriptManager->allScripts();
+    scriptToRowMap.reserve(scripts.size());
+    QHashIterator<QString, Script> i(scripts);
     while(i.hasNext()) {
         i.next();
         addScriptToList(i.key());
     }
+    // sort once after loading all scripts instead of sorting on each add
+    ui->scriptsListWidget->sortItems(Qt::AscendingOrder);
 }
 //------------------------------------------------------------------------------
 // does not check if the shortcut already there
@@ -495,8 +446,9 @@ void SettingsDialog::addScriptToList(const QString &name) {
     QListWidget *list = ui->scriptsListWidget;
     QListWidgetItem *nameItem = new QListWidgetItem(name);
     nameItem->setTextAlignment(Qt::AlignVCenter | Qt::AlignLeft);
-    list->insertItem(ui->scriptsListWidget->count(), nameItem);
-    list->sortItems(Qt::AscendingOrder);
+    int row = ui->scriptsListWidget->count();
+    list->insertItem(row, nameItem);
+    scriptToRowMap.insert(name, row);
 }
 //------------------------------------------------------------------------------
 void SettingsDialog::addScript() {
@@ -523,7 +475,7 @@ void SettingsDialog::editScript(QListWidgetItem* item) {
     }
 }
 //------------------------------------------------------------------------------
-void SettingsDialog::editScript(QString name) {
+void SettingsDialog::editScript(const QString &name) {
     ScriptEditorDialog w(name, scriptManager->getScript(name));
     if(w.exec()) {
         if(w.scriptName().isEmpty())
@@ -538,6 +490,12 @@ void SettingsDialog::removeScript() {
     if(row >= 0) {
         QString scriptName = ui->scriptsListWidget->currentItem()->text();
         delete ui->scriptsListWidget->takeItem(row);
+        scriptToRowMap.remove(scriptName);
+        // update row indices for items after the removed one
+        for(auto it = scriptToRowMap.begin(); it != scriptToRowMap.end(); ++it) {
+            if(it.value() > row)
+                it.value() = it.value() - 1;
+        }
         saveShortcuts();
         actionManager->removeAllShortcuts("s:"+scriptName);
         readShortcuts();
@@ -550,38 +508,48 @@ void SettingsDialog::addShortcutToTable(const QString &action, const QString &sh
     if(action.isEmpty() || shortcut.isEmpty())
         return;
 
-    ui->shortcutsTableWidget->setRowCount(ui->shortcutsTableWidget->rowCount() + 1);
+    int row = ui->shortcutsTableWidget->rowCount();
+    ui->shortcutsTableWidget->setRowCount(row + 1);
     QTableWidgetItem *actionItem = new QTableWidgetItem(action);
     actionItem->setTextAlignment(Qt::AlignCenter);
-    ui->shortcutsTableWidget->setItem(ui->shortcutsTableWidget->rowCount() - 1, 0, actionItem);
+    ui->shortcutsTableWidget->setItem(row, 0, actionItem);
     QTableWidgetItem *shortcutItem = new QTableWidgetItem(shortcut);
     shortcutItem->setTextAlignment(Qt::AlignCenter);
-    ui->shortcutsTableWidget->setItem(ui->shortcutsTableWidget->rowCount() - 1, 1, shortcutItem);
-    // EFFICIENCY
-    ui->shortcutsTableWidget->sortByColumn(0, Qt::AscendingOrder);
+    ui->shortcutsTableWidget->setItem(row, 1, shortcutItem);
+    // maintain O(1) lookup cache
+    shortcutToRowMap.insert(shortcut, row);
 }
 //------------------------------------------------------------------------------
 void SettingsDialog::addShortcut() {
     ShortcutCreatorDialog w;
     if(!w.exec())
         return;
-    for(int i = 0; i < ui->shortcutsTableWidget->rowCount(); i++) {
-        if(ui->shortcutsTableWidget->item(i, 1)->text() == w.selectedShortcut())
-            removeShortcutAt(i);
+    // O(1) lookup instead of O(n) traversal
+    const QString &newShortcut = w.selectedShortcut();
+    auto it = shortcutToRowMap.find(newShortcut);
+    if(it != shortcutToRowMap.end()) {
+        removeShortcutAt(it.value());
     }
-    addShortcutToTable(w.selectedAction(), w.selectedShortcut());
-    // select
-    auto items = ui->shortcutsTableWidget->findItems(w.selectedShortcut(), Qt::MatchExactly);
-    if(items.count()) {
-        int newRow = ui->shortcutsTableWidget->row(items.at(0));
+    addShortcutToTable(w.selectedAction(), newShortcut);
+    // select - O(1) via hash map
+    int newRow = shortcutToRowMap.value(newShortcut, -1);
+    if(newRow >= 0)
         ui->shortcutsTableWidget->selectRow(newRow);
-    }
 }
 //------------------------------------------------------------------------------
 void SettingsDialog::removeShortcutAt(int row) {
-    if(row > 0 && row >= ui->shortcutsTableWidget->rowCount())
+    if(row < 0 || row >= ui->shortcutsTableWidget->rowCount())
         return;
+    // remove from hash map before removing row
+    auto item = ui->shortcutsTableWidget->item(row, 1);
+    if(item)
+        shortcutToRowMap.remove(item->text());
     ui->shortcutsTableWidget->removeRow(row);
+    // update row indices in hash map for rows after the removed one
+    for(auto it = shortcutToRowMap.begin(); it != shortcutToRowMap.end(); ++it) {
+        if(it.value() > row)
+            it.value() = it.value() - 1;
+    }
 }
 //------------------------------------------------------------------------------
 void SettingsDialog::editShortcut(int row) {
@@ -594,19 +562,18 @@ void SettingsDialog::editShortcut(int row) {
             return;
         // remove itself
         removeShortcutAt(row);
-        // remove anything we are replacing
-        for(int i = 0; i < ui->shortcutsTableWidget->rowCount(); i++) {
-            if(ui->shortcutsTableWidget->item(i, 1)->text() == w.selectedShortcut())
-                removeShortcutAt(i);
+        // remove anything we are replacing - O(1) lookup
+        const QString &newShortcut = w.selectedShortcut();
+        auto it = shortcutToRowMap.find(newShortcut);
+        if(it != shortcutToRowMap.end()) {
+            removeShortcutAt(it.value());
         }
         // re-add
-        addShortcutToTable(w.selectedAction(), w.selectedShortcut());
-        // re-select
-        auto items = ui->shortcutsTableWidget->findItems(w.selectedShortcut(), Qt::MatchExactly);
-        if(items.count()) {
-            int newRow = ui->shortcutsTableWidget->row(items.at(0));
+        addShortcutToTable(w.selectedAction(), newShortcut);
+        // re-select - O(1) via hash map
+        int newRow = shortcutToRowMap.value(newShortcut, -1);
+        if(newRow >= 0)
             ui->shortcutsTableWidget->selectRow(newRow);
-        }
     }
 }
 //------------------------------------------------------------------------------
@@ -656,15 +623,11 @@ void SettingsDialog::onJPEGQualitySliderChanged(int value) {
 }
 //------------------------------------------------------------------------------
 void SettingsDialog::onZoomStepSliderChanged(int value) {
-    ui->zoomStepLabel->setText(QString::number(value / 100.f, 'f', 2) + "x");
+    ui->zoomStepLabel->setText(QString::number(qreal(value) / qreal(100), 'f', 2) + "x");
 }
 //------------------------------------------------------------------------------
 void SettingsDialog::onMouseScrollingSpeedSliderChanged(int value) {
-    ui->mouseScrollingSpeedLabel->setText(QString::number(0.5f + (value*0.25f), 'f', 2) + "x");
-}
-//------------------------------------------------------------------------------
-void SettingsDialog::onThumbnailerThreadsSliderChanged(int value) {
-    ui->thumbnailerThreadsLabel->setText(QString::number(value));
+    ui->mouseScrollingSpeedLabel->setText(QString::number(qreal(0.5) + (qreal(value) * qreal(0.25)), 'f', 2) + "x");
 }
 //------------------------------------------------------------------------------
 void SettingsDialog::onBgOpacitySliderChanged(int value) {
@@ -672,7 +635,7 @@ void SettingsDialog::onBgOpacitySliderChanged(int value) {
 }
 //------------------------------------------------------------------------------
 void SettingsDialog::onAutoResizeLimitSliderChanged(int value) {
-    ui->autoResizeLimit->setText(QString::number(value * 5.f, 'f', 0) + "%");
+    ui->autoResizeLimit->setText(QString::number(qreal(value) * qreal(5), 'f', 0) + "%");
 }
 //------------------------------------------------------------------------------
 int SettingsDialog::exec() {

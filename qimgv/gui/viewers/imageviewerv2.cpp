@@ -1,55 +1,104 @@
 #include "imageviewerv2.h"
+#include <QApplication>
+#include <QPainter>
+#include <QProcess>
+#include <QPropertyAnimation>
+#include <QScreen>
+#include <ranges>
+#include <algorithm>
 
-ImageViewerV2::ImageViewerV2(QWidget *parent) : QGraphicsView(parent),
-    pixmap(nullptr),
-    pixmapScaled(nullptr),
-    movie(nullptr),
-    transparencyGrid(false),
-    expandImage(false),
-    smoothAnimatedImages(true),
-    smoothUpscaling(true),
-    forceFastScale(false),
-    keepFitMode(false),
-    loopPlayback(true),
-    mIsFullscreen(false),
-    scrollBarWorkaround(true),
-    useFixedZoomLevels(false),
-    trackpadDetection(true),
-    mouseInteraction(MouseInteractionState::MOUSE_NONE),
-    minScale(0.01f),
-    maxScale(500.0f),
-    fitWindowScale(0.125f),
-    fitWindowStretchScale(0.125f),
-    mViewLock(LOCK_NONE),
-    imageFitMode(FIT_WINDOW),
-    mScalingFilter(QI_FILTER_BILINEAR),
-    imageFitModeDefault(FIT_WINDOW),
-    scene(nullptr)
+ImageViewerV2::ImageViewerV2(QWidget* parent)
+    : QGraphicsView(parent)
+    , scene(nullptr)
+    , pixmap(nullptr)
+    , movie(nullptr)
+    , animationTimer(nullptr)
+    , scaleTimer(nullptr)
+    , horizontalScroll(nullptr)
+    , verticalScroll(nullptr)
+    , scrollAnimationX(nullptr)
+    , scrollAnimationY(nullptr)
+    , mouseInteraction(MOUSE_NONE)
+    , transparencyGrid(false)
+    , expandImage(false)
+    , smoothAnimatedImages(true)
+    , smoothUpscaling(true)
+    , forceFastScale(false)
+    , keepFitMode(false)
+    , loopPlayback(true)
+    , mIsFullscreen(false)
+    , scrollBarWorkaround(true)
+    , useFixedZoomLevels(false)
+    , trackpadDetection(true)
+    , dragsEnabled(true)
+    , wayland(false)
+    , zoomStep(0.1f)
+    , dpr(1.0f)
+    , minScale(0.01f)
+    , maxScale(500.0f)
+    , fitWindowScale(0.125f)
+    , fitWindowStretchScale(0.125f)
+    , expandLimit(1.0f)
+    , lockedScale(1.0f)
+    , lastRequestedScale(-1.0f)
+    , mViewLock(LOCK_NONE)
+    , imageFitMode(FIT_WINDOW)
+    , imageFitModeDefault(FIT_WINDOW)
+    , mScalingFilter(QI_FILTER_BILINEAR)
+    , zoomThreshold(ZOOM_THRESHOLD_FACTOR)
+    , dragThreshold(10)
 {
     setViewportUpdateMode(QGraphicsView::MinimalViewportUpdate);
-    this->viewport()->setAttribute(Qt::WA_OpaquePaintEvent, true);
+    viewport()->setAttribute(Qt::WA_OpaquePaintEvent, true);
     setFocusPolicy(Qt::NoFocus);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     setAcceptDrops(false);
+    setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    setFrameShape(QFrame::NoFrame);
 
-    if(qApp->platformName() == "wayland")
+    if (qApp->platformName() == "wayland")
         wayland = true;
 
-    dpr = this->devicePixelRatioF();
-    hs = horizontalScrollBar();
-    vs = verticalScrollBar();
+    dpr = static_cast<float>(devicePixelRatioF());
+    zoomThreshold = static_cast<int>(dpr * ZOOM_THRESHOLD_FACTOR);
 
-    scrollTimeLineY = new QTimeLine();
-    scrollTimeLineY->setEasingCurve(QEasingCurve::OutSine);
-    scrollTimeLineY->setDuration(ANIMATION_SPEED);
-    scrollTimeLineY->setUpdateInterval(SCROLL_UPDATE_RATE);
-    scrollTimeLineX = new QTimeLine();
-    scrollTimeLineX->setEasingCurve(QEasingCurve::OutSine);
-    scrollTimeLineX->setDuration(ANIMATION_SPEED);
-    scrollTimeLineX->setUpdateInterval(SCROLL_UPDATE_RATE);
-    connect(scrollTimeLineX, &QTimeLine::finished, this, &ImageViewerV2::onScrollTimelineFinished);
-    connect(scrollTimeLineY, &QTimeLine::finished, this, &ImageViewerV2::onScrollTimelineFinished);
+    initializeScene();
+    initializeTimers();
+    initializeScrollBars();
+    setupConnections();
 
+    checkboard = QPixmap(":res/icons/common/other/checkerboard.png");
+    lastTouchpadScroll.start();
+
+    initSettings();  // replaced virtual call readSettings()
+}
+
+ImageViewerV2::~ImageViewerV2() = default;
+
+void ImageViewerV2::initializeScene()
+{
+    pixmapItem.setTransformationMode(Qt::SmoothTransformation);
+    pixmapItem.setScale(1.0f);
+    pixmapItem.setOffset(CENTER_OFFSET, CENTER_OFFSET);
+    pixmapItem.setTransformOriginPoint(CENTER_OFFSET, CENTER_OFFSET);
+
+    pixmapItemScaled.setScale(1.0f);
+    pixmapItemScaled.setOffset(CENTER_OFFSET, CENTER_OFFSET);
+    pixmapItemScaled.setTransformOriginPoint(CENTER_OFFSET, CENTER_OFFSET);
+
+    scene = new QGraphicsScene();
+    scene->setSceneRect(0, 0, SCENE_SIZE, SCENE_SIZE);
+    scene->setBackgroundBrush(QColor(60, 60, 103));
+    scene->addItem(&pixmapItem);
+    scene->addItem(&pixmapItemScaled);
+    pixmapItemScaled.hide();
+
+    setScene(scene);
+}
+
+void ImageViewerV2::initializeTimers()
+{
     animationTimer = new QTimer(this);
     animationTimer->setSingleShot(true);
 
@@ -57,67 +106,50 @@ ImageViewerV2::ImageViewerV2(QWidget *parent) : QGraphicsView(parent),
     scaleTimer->setSingleShot(true);
     scaleTimer->setInterval(80);
 
-    checkboard = new QPixmap(":res/icons/common/other/checkerboard.png");
+    scrollAnimationX = new QPropertyAnimation(this, "scrollX");
+    scrollAnimationX->setEasingCurve(QEasingCurve::OutSine);
+    scrollAnimationX->setDuration(ANIMATION_SPEED);
 
-    lastTouchpadScroll.start();
+    scrollAnimationY = new QPropertyAnimation(this, "scrollY");
+    scrollAnimationY->setEasingCurve(QEasingCurve::OutSine);
+    scrollAnimationY->setDuration(ANIMATION_SPEED);
+}
 
-    zoomThreshold = static_cast<int>(dpr * 4.);
+void ImageViewerV2::initializeScrollBars()
+{
+    horizontalScroll = horizontalScrollBar();
+    verticalScroll = verticalScrollBar();
+}
 
-    pixmapItem.setTransformationMode(Qt::SmoothTransformation);
-    pixmapItem.setScale(1.0f);
-    pixmapItem.setOffset(10000, 10000);
-    pixmapItem.setTransformOriginPoint(10000, 10000);
-    pixmapItemScaled.setScale(1.0f);
-    pixmapItemScaled.setOffset(10000, 10000);
-    pixmapItemScaled.setTransformOriginPoint(10000, 10000);
-
-    this->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    this->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-
-    scene = new QGraphicsScene();
-    scene->setSceneRect(0,0,200000,200000);
-    scene->setBackgroundBrush(QColor(60,60,103));
-    scene->addItem(&pixmapItem);
-    scene->addItem(&pixmapItemScaled);
-    pixmapItemScaled.hide();
-
-    this->setFrameShape(QFrame::NoFrame);
-    this->setScene(scene);
-
-    connect(scrollTimeLineX, &QTimeLine::frameChanged, this, &ImageViewerV2::scrollToX);
-    connect(scrollTimeLineY, &QTimeLine::frameChanged, this, &ImageViewerV2::scrollToY);
-
+void ImageViewerV2::setupConnections()
+{
+    connect(scrollAnimationX, &QPropertyAnimation::finished, this, &ImageViewerV2::onScrollTimelineFinished);
+    connect(scrollAnimationY, &QPropertyAnimation::finished, this, &ImageViewerV2::onScrollTimelineFinished);
     connect(animationTimer, &QTimer::timeout, this, &ImageViewerV2::onAnimationTimer, Qt::UniqueConnection);
-
-    QObject::connect(scaleTimer, &QTimer::timeout, [this]() {
-        this->requestScaling();
-    });
-
-    readSettings();
+    connect(scaleTimer, &QTimer::timeout, this, &ImageViewerV2::requestScaling);
     connect(settings, &Settings::settingsChanged, this, &ImageViewerV2::readSettings);
 }
 
-ImageViewerV2::~ImageViewerV2() {
-}
-
-// devicePixelRatioF() does not provide correct value on wayland until the first paint event occurs
-// catch change event & do the needful
-bool ImageViewerV2::eventFilter(QObject *o, QEvent *ev) {
+bool ImageViewerV2::eventFilter(QObject* obj, QEvent* ev)
+{
 #if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
-    if(ev->type() == QEvent::DevicePixelRatioChange) {
+    if (ev->type() == QEvent::DevicePixelRatioChange) {
         onDPRChanged();
     }
 #endif
-    return QObject::eventFilter(o, ev);
+    return QGraphicsView::eventFilter(obj, ev);
 }
 
-void ImageViewerV2::onDPRChanged() {
-    if(dpr == this->devicePixelRatioF())
+void ImageViewerV2::onDPRChanged()
+{
+    float newDpr = static_cast<float>(devicePixelRatioF());
+    if (dpr == newDpr)
         return;
-    qDebug() << "DPR CHANGED " << dpr << " >> " << this->devicePixelRatioF();
-    dpr = this->devicePixelRatioF();
-    zoomThreshold = static_cast<int>(dpr * 4.);
-    if(pixmap) {
+
+    dpr = newDpr;
+    zoomThreshold = static_cast<int>(dpr * ZOOM_THRESHOLD_FACTOR);
+
+    if (pixmap) {
         pixmap->setDevicePixelRatio(dpr);
         pixmapItem.setPixmap(*pixmap);
         pixmapItem.show();
@@ -129,1040 +161,1020 @@ void ImageViewerV2::onDPRChanged() {
     }
 }
 
-void ImageViewerV2::readSettings() {
+int ImageViewerV2::scrollX() const
+{
+    return horizontalScroll ? horizontalScroll->value() : 0;
+}
+
+void ImageViewerV2::setScrollX(int x)
+{
+    scrollToX(x);
+}
+
+int ImageViewerV2::scrollY() const
+{
+    return verticalScroll ? verticalScroll->value() : 0;
+}
+
+void ImageViewerV2::setScrollY(int y)
+{
+    scrollToY(y);
+}
+
+// ----------------------------------------------------------------------------
+// Internal non-virtual helpers
+// ----------------------------------------------------------------------------
+void ImageViewerV2::initSettings()
+{
     transparencyGrid = settings->transparencyGrid();
     smoothAnimatedImages = settings->smoothAnimatedImages();
     smoothUpscaling = settings->smoothUpscaling();
     expandImage = settings->expandImage();
     expandLimit = static_cast<float>(settings->expandLimit());
-    if(expandLimit < 1.0f)
+
+    if (expandLimit < 1.0f)
         expandLimit = maxScale;
+
     keepFitMode = settings->keepFitMode();
     imageFitModeDefault = settings->imageFitMode();
     zoomStep = settings->zoomStep();
     focusIn1to1 = settings->focusPointIn1to1Mode();
     trackpadDetection = settings->trackpadDetection();
-    if( (useFixedZoomLevels = settings->useFixedZoomLevels()) ) {
-        // zoomlevels are stored as a string, parse into list
+
+    useFixedZoomLevels = settings->useFixedZoomLevels();
+    if (useFixedZoomLevels) {
         zoomLevels.clear();
-        auto levelsStr = settings->zoomLevels().split(',');
-        for(const auto& i : levelsStr)
-            zoomLevels.append(i.toFloat());
+        zoomLevels.reserve(16);
+
+        const auto levelsStr = settings->zoomLevels().split(',');
+        std::ranges::transform(levelsStr, std::back_inserter(zoomLevels), [](const QString& s) { return s.toFloat(); });
+
         std::sort(zoomLevels.begin(), zoomLevels.end());
     }
-    // set bg color
+
     onFullscreenModeChanged(mIsFullscreen);
     updateMinScale();
-    setScalingFilter(settings->scalingFilter());
-    setFitMode(imageFitModeDefault);
+    setScalingFilterImpl(settings->scalingFilter());
+    setFitModeImpl(imageFitModeDefault);
 }
 
-void ImageViewerV2::onFullscreenModeChanged(bool mode) {
-    QColor bgColor;
+void ImageViewerV2::setScalingFilterImpl(ScalingFilter filter)
+{
+    if (mScalingFilter == filter)
+        return;
+
+    mScalingFilter = filter;
+    pixmapItem.setTransformationMode(selectTransformationMode());
+
+    if (mScalingFilter == QI_FILTER_NEAREST)
+        swapToOriginalPixmap();
+
+    requestScaling();
+}
+
+void ImageViewerV2::setFitModeImpl(ImageFitMode mode)
+{
+    if (scaleTimer->isActive())
+        scaleTimer->stop();
+
+    stopPosAnimation();
+    imageFitMode = mode;
+    applyFitMode();
+    requestScaling();
+}
+
+bool ImageViewerV2::imageFitsInternal() const
+{
+    if (!pixmap)
+        return true;
+
+    return (pixmap->width() <= static_cast<int>(static_cast<float>(viewport()->width()) * dpr) &&
+            pixmap->height() <= static_cast<int>(static_cast<float>(viewport()->height()) * dpr));
+}
+
+float ImageViewerV2::currentScaleInternal() const
+{
+    return static_cast<float>(pixmapItem.scale());
+}
+
+// ----------------------------------------------------------------------------
+// Virtual implementations (calling internal non-virtual functions)
+// ----------------------------------------------------------------------------
+void ImageViewerV2::readSettings()
+{
+    initSettings();
+}
+
+void ImageViewerV2::setScalingFilter(ScalingFilter filter)
+{
+    setScalingFilterImpl(filter);
+}
+
+void ImageViewerV2::setFitMode(ImageFitMode mode)
+{
+    setFitModeImpl(mode);
+}
+
+bool ImageViewerV2::imageFits() const
+{
+    return imageFitsInternal();
+}
+
+float ImageViewerV2::currentScale() const
+{
+    return currentScaleInternal();
+}
+
+void ImageViewerV2::onFullscreenModeChanged(bool mode)
+{
     mIsFullscreen = mode;
-    if(mode) {
-        bgColor = settings->colorScheme().background_fullscreen;
-        bgColor.setAlphaF(1.0);
-    } else {
-        bgColor = settings->colorScheme().background;
-        bgColor.setAlphaF(settings->backgroundOpacity());
-    }
+    QColor bgColor = mode ? settings->colorScheme().background_fullscreen
+                          : settings->colorScheme().background;
+    bgColor.setAlphaF(mode ? 1.0f : static_cast<float>(settings->backgroundOpacity()));
     scene->setBackgroundBrush(bgColor);
 }
 
-void ImageViewerV2::startAnimation() {
-    if(movie && movie->frameCount() > 1) {
+// ============================================================================
+// Animation Control
+// ============================================================================
+void ImageViewerV2::startAnimation()
+{
+    if (movie && movie->frameCount() > 1) {
         stopAnimation();
         emit animationPaused(false);
-        //movie->jumpToFrame(0);
-        //emit frameChanged(0);
         animationTimer->start(movie->nextFrameDelay());
     }
 }
 
-void ImageViewerV2::stopAnimation() {
-    if(movie) {
+void ImageViewerV2::stopAnimation()
+{
+    if (movie) {
         emit animationPaused(true);
         animationTimer->stop();
     }
 }
 
-void ImageViewerV2::pauseResume() {
-    if(movie) {
-        if(animationTimer->isActive())
+void ImageViewerV2::pauseResume()
+{
+    if (movie) {
+        if (animationTimer->isActive())
             stopAnimation();
         else
             startAnimation();
     }
 }
 
-void ImageViewerV2::enableDrags() {
-    dragsEnabled = true;
-}
-
-void ImageViewerV2::disableDrags() {
-    dragsEnabled = false;
-}
-
-void ImageViewerV2::onAnimationTimer() {
-    if(!movie)
+void ImageViewerV2::onAnimationTimer()
+{
+    if (!movie)
         return;
-    if(movie->currentFrameNumber() == movie->frameCount() - 1) {
-        // last frame
-        if(!loopPlayback) {
+
+    if (movie->currentFrameNumber() == movie->frameCount() - 1) {
+        if (!loopPlayback) {
             emit animationPaused(true);
             emit playbackFinished();
             return;
-        } else {
-            movie->jumpToFrame(0);
         }
+        movie->jumpToFrame(0);
     } else {
-        if(!movie->jumpToNextFrame()) {
-            qDebug() << "[Error] QMovie:" << movie->lastErrorString();
-            this->stopAnimation();
+        if (!movie->jumpToNextFrame()) {
+            stopAnimation();
             return;
         }
     }
+
+    // 使用 cacheKey() 比较，这是 Qt 推荐的轻量级比较方式
+    // 只有在需要更新时才获取 currentPixmap，避免不必要的拷贝
+    if (!pixmap || pixmap->cacheKey() != movie->currentPixmap().cacheKey()) {
+        updatePixmap(movie->currentPixmap());
+    }
+
     emit frameChanged(movie->currentFrameNumber());
-    std::unique_ptr<QPixmap> newFrame(new QPixmap());
-    *newFrame = movie->currentPixmap();
-    updatePixmap(std::move(newFrame));
     animationTimer->start(movie->nextFrameDelay());
 }
 
-void ImageViewerV2::nextFrame() {
-    if(!movie) {
+void ImageViewerV2::nextFrame()
+{
+    if (!movie)
         return;
-    } else if(movie->currentFrameNumber() == movie->frameCount() - 1) {
-        showAnimationFrame(0);
-    } else {
-        showAnimationFrame(movie->currentFrameNumber() + 1);
-    }
+
+    int next = (movie->currentFrameNumber() == movie->frameCount() - 1)
+               ? 0 : movie->currentFrameNumber() + 1;
+    showAnimationFrame(next);
 }
 
-void ImageViewerV2::prevFrame() {
-    if(!movie) {
+void ImageViewerV2::prevFrame()
+{
+    if (!movie)
         return;
-    } else if(movie->currentFrameNumber() == 0) {
-        showAnimationFrame(movie->frameCount() - 1);
-    } else {
-        showAnimationFrame(movie->currentFrameNumber() - 1);
-    }
+
+    int prev = (movie->currentFrameNumber() == 0)
+               ? movie->frameCount() - 1 : movie->currentFrameNumber() - 1;
+    showAnimationFrame(prev);
 }
 
-bool ImageViewerV2::showAnimationFrame(int frame) {
-    if(!movie || frame < 0 || frame >= movie->frameCount())
+bool ImageViewerV2::showAnimationFrame(int frame)
+{
+    if (!movie || frame < 0 || frame >= movie->frameCount())
         return false;
-    if(movie->currentFrameNumber() == frame)
+
+    if (movie->currentFrameNumber() == frame)
         return true;
-    // at the first glance this may seem retarded
-    // because it is
-    // unfortunately i dont see a *better* way to do seeking with QMovie
-    // QMovie::CacheAll is buggy and memory inefficient
-    if(frame < movie->currentFrameNumber())
-        movie->jumpToFrame(0);
-    while(frame != movie->currentFrameNumber()) {
-        if(!movie->jumpToNextFrame()) {
-            qDebug() << "[Error] QMovie:" << movie->lastErrorString();
-            break;
-        }
-    }
+
+    if (!movie->jumpToFrame(frame))
+        return false;
+
     emit frameChanged(movie->currentFrameNumber());
-    std::unique_ptr<QPixmap> newFrame(new QPixmap());
-    *newFrame = movie->currentPixmap();
-    updatePixmap(std::move(newFrame));
+    // 使用移动语义传递临时对象，避免拷贝
+    updatePixmap(movie->currentPixmap());
     return true;
 }
 
-void ImageViewerV2::updatePixmap(std::unique_ptr<QPixmap> newPixmap) {
-    pixmap = std::move(newPixmap);
+// ============================================================================
+// Display Operations
+// ============================================================================
+void ImageViewerV2::updatePixmap(const QPixmap& newPixmap)
+{
+    if (!pixmap)
+        pixmap = std::make_unique<QPixmap>();
+
+    *pixmap = newPixmap;
+    pixmap->setDevicePixelRatio(dpr);
+
+    pixmapItem.setPixmap(*pixmap);
+    if (!pixmapItem.isVisible())
+        pixmapItem.show();
+}
+
+void ImageViewerV2::updatePixmap(QPixmap&& newPixmap)
+{
+    if (!pixmap)
+        pixmap = std::make_unique<QPixmap>();
+
+    *pixmap = std::move(newPixmap);
+    pixmap->setDevicePixelRatio(dpr);
+
+    pixmapItem.setPixmap(*pixmap);
+    if (!pixmapItem.isVisible())
+        pixmapItem.show();
+}
+
+void ImageViewerV2::showAnimation(const std::shared_ptr<QMovie>& animation)
+{
+    if (!animation || !animation->isValid())
+        return;
+
+    reset();
+    movie = animation;
+    movie->jumpToFrame(0);
+
+    Qt::TransformationMode mode = smoothAnimatedImages ? Qt::SmoothTransformation : Qt::FastTransformation;
+    pixmapItem.setTransformationMode(mode);
+
+    updatePixmap(movie->currentPixmap());
+
+    emit durationChanged(movie->frameCount());
+    emit frameChanged(0);
+
+    updateMinScale();
+
+    if (!keepFitMode || imageFitMode == FIT_FREE)
+        imageFitMode = imageFitModeDefault;
+
+    if (mViewLock == LOCK_NONE) {
+        applyFitMode();
+    } else {
+        imageFitMode = FIT_FREE;
+        fitFree(lockedScale);
+        if (mViewLock == LOCK_ALL)
+            applySavedViewportPos();
+    }
+
+    startAnimation();
+}
+
+void ImageViewerV2::showImage(const QPixmap& newPixmap)
+{
+    reset();
+
+    if (newPixmap.isNull())
+        return;
+
+    pixmapItemScaled.hide();
+    pixmap = std::make_unique<QPixmap>(newPixmap);
     pixmap->setDevicePixelRatio(dpr);
     pixmapItem.setPixmap(*pixmap);
+
+    Qt::TransformationMode mode = (mScalingFilter == QI_FILTER_NEAREST)
+                                  ? Qt::FastTransformation : Qt::SmoothTransformation;
+    pixmapItem.setTransformationMode(mode);
     pixmapItem.show();
-    pixmapItem.update();
-}
 
-void ImageViewerV2::showAnimation(std::shared_ptr<QMovie> _movie) {
-    if(_movie && _movie->isValid()) {
-        reset();
-        movie = _movie;
-        movie->jumpToFrame(0);
-        Qt::TransformationMode mode = smoothAnimatedImages ? Qt::SmoothTransformation : Qt::FastTransformation;
-        pixmapItem.setTransformationMode(mode);
-        std::unique_ptr<QPixmap> newFrame(new QPixmap());
-        *newFrame = movie->currentPixmap();
-        updatePixmap(std::move(newFrame));
-        emit durationChanged(movie->frameCount());
-        emit frameChanged(0);
+    updateMinScale();
 
-        updateMinScale();
-        if(!keepFitMode || imageFitMode == FIT_FREE)
-            imageFitMode = imageFitModeDefault;
+    if (!keepFitMode || imageFitMode == FIT_FREE)
+        imageFitMode = imageFitModeDefault;
 
-        if(mViewLock == LOCK_NONE) {
-            applyFitMode();
-        } else {
-            imageFitMode = FIT_FREE;
-            fitFree(lockedScale);
-            if(mViewLock == LOCK_ALL)
-                applySavedViewportPos();
-        }
-        startAnimation();
+    if (mViewLock == LOCK_NONE) {
+        applyFitMode();
+    } else {
+        imageFitMode = FIT_FREE;
+        fitFree(lockedScale);
+        if (mViewLock == LOCK_ALL)
+            applySavedViewportPos();
     }
+
+    requestScaling();
+    update();
 }
 
-// display & initialize
-void ImageViewerV2::showImage(std::unique_ptr<QPixmap> _pixmap) {
+void ImageViewerV2::showImage(QPixmap&& newPixmap)
+{
     reset();
-    if(_pixmap) {
-        pixmapItemScaled.hide();
-        pixmap = std::move(_pixmap);
-        pixmap->setDevicePixelRatio(dpr);
-        pixmapItem.setPixmap(*pixmap);
-        Qt::TransformationMode mode = Qt::SmoothTransformation;
-        if(mScalingFilter == QI_FILTER_NEAREST)
-            mode = Qt::FastTransformation;
-        pixmapItem.setTransformationMode(mode);
-        pixmapItem.show();
-        updateMinScale();
 
-        if(!keepFitMode || imageFitMode == FIT_FREE)
-            imageFitMode = imageFitModeDefault;
+    if (newPixmap.isNull())
+        return;
 
-        if(mViewLock == LOCK_NONE) {
-            applyFitMode();
-        } else {
-            imageFitMode = FIT_FREE;
-            fitFree(lockedScale);
-            if(mViewLock == LOCK_ALL)
-                applySavedViewportPos();
-        }
-        requestScaling();
-        update();
+    pixmapItemScaled.hide();
+    pixmap = std::make_unique<QPixmap>(std::move(newPixmap));
+    pixmap->setDevicePixelRatio(dpr);
+    pixmapItem.setPixmap(*pixmap);
+
+    Qt::TransformationMode mode = (mScalingFilter == QI_FILTER_NEAREST)
+                                  ? Qt::FastTransformation : Qt::SmoothTransformation;
+    pixmapItem.setTransformationMode(mode);
+    pixmapItem.show();
+
+    updateMinScale();
+
+    if (!keepFitMode || imageFitMode == FIT_FREE)
+        imageFitMode = imageFitModeDefault;
+
+    if (mViewLock == LOCK_NONE) {
+        applyFitMode();
+    } else {
+        imageFitMode = FIT_FREE;
+        fitFree(lockedScale);
+        if (mViewLock == LOCK_ALL)
+            applySavedViewportPos();
     }
+
+    requestScaling();
+    update();
 }
 
-// reset state, remove image & stop animation
-void ImageViewerV2::reset() {
+void ImageViewerV2::reset()
+{
     stopPosAnimation();
     pixmapItemScaled.setPixmap(QPixmap());
-    pixmapScaled.reset(nullptr);
+    pixmapScaled = QPixmap();
     pixmapItem.setPixmap(QPixmap());
     pixmapItem.setScale(1.0f);
-    pixmapItem.setOffset(10000,10000);
+    pixmapItem.setOffset(CENTER_OFFSET, CENTER_OFFSET);
     pixmap.reset();
     stopAnimation();
     movie = nullptr;
-    centerOn(10000,10000);
-    // when this view is not in focus this it won't update the background
-    // so we force it here
+    centerOn(CENTER_OFFSET, CENTER_OFFSET);
     viewport()->update();
 }
 
-void ImageViewerV2::closeImage() {
+void ImageViewerV2::closeImage()
+{
     reset();
 }
 
-void ImageViewerV2::setScaledPixmap(std::unique_ptr<QPixmap> newFrame) {
-    if(!movie && newFrame->size() != scaledSizeR() * dpr)
+void ImageViewerV2::setScaledPixmap(const QPixmap& newFrame)
+{
+    if (!movie && newFrame.size() != scaledSizeR() * dpr)
         return;
-    pixmapScaled = std::move(newFrame);
-    pixmapScaled->setDevicePixelRatio(dpr);
-    pixmapItemScaled.setPixmap(*pixmapScaled);
+
+    pixmapScaled = newFrame;
+    pixmapScaled.setDevicePixelRatio(dpr);
+    pixmapItemScaled.setPixmap(pixmapScaled);
     pixmapItem.hide();
     pixmapItemScaled.show();
 }
 
-bool ImageViewerV2::isDisplaying() const {
+void ImageViewerV2::setScaledPixmap(QPixmap&& newFrame)
+{
+    if (!movie && newFrame.size() != scaledSizeR() * dpr)
+        return;
+
+    pixmapScaled = std::move(newFrame);
+    pixmapScaled.setDevicePixelRatio(dpr);
+    pixmapItemScaled.setPixmap(pixmapScaled);
+    pixmapItem.hide();
+    pixmapItemScaled.show();
+}
+
+bool ImageViewerV2::isDisplaying() const
+{
     return (pixmap != nullptr);
 }
 
-void ImageViewerV2::scrollUp() {
+// ============================================================================
+// Scroll Operations
+// ============================================================================
+void ImageViewerV2::scrollUp()
+{
     scroll(0, -DEFAULT_SCROLL_DISTANCE, true);
 }
 
-void ImageViewerV2::scrollDown() {
+void ImageViewerV2::scrollDown()
+{
     scroll(0, DEFAULT_SCROLL_DISTANCE, true);
 }
 
-void ImageViewerV2::scrollLeft() {
+void ImageViewerV2::scrollLeft()
+{
     scroll(-DEFAULT_SCROLL_DISTANCE, 0, true);
 }
 
-void ImageViewerV2::scrollRight() {
+void ImageViewerV2::scrollRight()
+{
     scroll(DEFAULT_SCROLL_DISTANCE, 0, true);
 }
 
-// temporary override till application restart
-void ImageViewerV2::toggleTransparencyGrid() {
+void ImageViewerV2::scroll(int dx, int dy, bool animated)
+{
+    if (animated)
+        scrollSmooth(dx, dy);
+    else
+        scrollPrecise(dx, dy);
+}
+
+void ImageViewerV2::scrollSmooth(int dx, int dy)
+{
+    auto updateAnimation = [this](QPropertyAnimation* animation, QScrollBar* scrollbar, int delta) {
+        if (!delta)
+            return;
+
+        const int current = scrollbar->value();
+        int newEnd = current + delta;
+
+        const bool reversed = ((newEnd < current && current < animation->endValue().toInt()) ||
+                               (newEnd > current && current > animation->endValue().toInt()));
+
+        if (animation->state() == QAbstractAnimation::Running && !reversed) {
+            newEnd = animation->endValue().toInt() + delta;
+        }
+
+        animation->stop();
+        animation->setStartValue(current);
+        animation->setEndValue(newEnd);
+        animation->setDuration(ANIMATION_SPEED);
+        animation->start();
+    };
+
+    if (dx)
+        updateAnimation(scrollAnimationX, horizontalScroll, dx);
+
+    if (dy)
+        updateAnimation(scrollAnimationY, verticalScroll, dy);
+
+    saveViewportPos();
+}
+
+
+void ImageViewerV2::scrollPrecise(int dx, int dy)
+{
+    stopPosAnimation();
+    horizontalScroll->setValue(horizontalScroll->value() + dx);
+    verticalScroll->setValue(verticalScroll->value() + dy);
+    centerIfNecessary();
+    snapToEdges();
+    saveViewportPos();
+}
+
+void ImageViewerV2::scrollToX(int x)
+{
+    horizontalScroll->setValue(x);
+    centerIfNecessary();
+    snapToEdges();
+    viewport()->update();
+}
+
+void ImageViewerV2::scrollToY(int y)
+{
+    verticalScroll->setValue(y);
+    centerIfNecessary();
+    snapToEdges();
+    viewport()->update();
+}
+
+void ImageViewerV2::onScrollTimelineFinished()
+{
+    saveViewportPos();
+}
+
+void ImageViewerV2::stopPosAnimation()
+{
+    if (scrollAnimationX->state() == QAbstractAnimation::Running)
+        scrollAnimationX->stop();
+    if (scrollAnimationY->state() == QAbstractAnimation::Running)
+        scrollAnimationY->stop();
+}
+
+// ============================================================================
+// Settings and Filters
+// ============================================================================
+void ImageViewerV2::toggleTransparencyGrid()
+{
     transparencyGrid = !transparencyGrid;
     scene->update();
 }
 
-void ImageViewerV2::setScalingFilter(ScalingFilter filter) {
-    if(mScalingFilter == filter)
-        return;
-    mScalingFilter = filter;
-    pixmapItem.setTransformationMode(selectTransformationMode());
-    if(mScalingFilter == QI_FILTER_NEAREST)
-        swapToOriginalPixmap();
-    requestScaling();
-}
-
-void ImageViewerV2::setLoopPlayback(bool mode) {
-    if(movie && mode && loopPlayback != mode)
+void ImageViewerV2::setLoopPlayback(bool mode)
+{
+    if (movie && mode && loopPlayback != mode)
         startAnimation();
     loopPlayback = mode;
 }
 
-void ImageViewerV2::setFilterNearest() {
-    if(mScalingFilter != QI_FILTER_NEAREST) {
-        mScalingFilter = QI_FILTER_NEAREST;
-        pixmapItem.setTransformationMode(selectTransformationMode());
-        swapToOriginalPixmap();
-        requestScaling();
-    }
+void ImageViewerV2::setFilterNearest()
+{
+    setScalingFilterImpl(QI_FILTER_NEAREST);
 }
 
-void ImageViewerV2::setFilterBilinear() {
-    if(mScalingFilter != QI_FILTER_BILINEAR) {
-        mScalingFilter = QI_FILTER_BILINEAR;
-        pixmapItem.setTransformationMode(selectTransformationMode());
-        requestScaling();
-    }
+void ImageViewerV2::setFilterBilinear()
+{
+    setScalingFilterImpl(QI_FILTER_BILINEAR);
 }
 
-// returns a mode based on current zoom level and a bunch of toggles
-Qt::TransformationMode ImageViewerV2::selectTransformationMode() {
-    Qt::TransformationMode mode = Qt::SmoothTransformation;
-    if(forceFastScale) {
-        mode = Qt::FastTransformation;
-    } else if(movie) {
-        if(!smoothAnimatedImages || (pixmapItem.scale() > 1.0f && !smoothUpscaling))
-            mode = Qt::FastTransformation;
+Qt::TransformationMode ImageViewerV2::selectTransformationMode()
+{
+    if (forceFastScale)
+        return Qt::FastTransformation;
+
+    if (movie) {
+        if (!smoothAnimatedImages || (pixmapItem.scale() > 1.0f && !smoothUpscaling))
+            return Qt::FastTransformation;
     } else {
-        if((pixmapItem.scale() > 1.0f && !smoothUpscaling) || mScalingFilter == QI_FILTER_NEAREST)
-            mode = Qt::FastTransformation;
+        if ((pixmapItem.scale() > 1.0f && !smoothUpscaling) || mScalingFilter == QI_FILTER_NEAREST)
+            return Qt::FastTransformation;
     }
-    return mode;
+
+    return Qt::SmoothTransformation;
 }
 
-void ImageViewerV2::setExpandImage(bool mode) {
+void ImageViewerV2::setExpandImage(bool mode)
+{
     expandImage = mode;
     updateMinScale();
     applyFitMode();
     requestScaling();
 }
 
-void ImageViewerV2::show() {
+void ImageViewerV2::show()
+{
     setMouseTracking(false);
     QGraphicsView::show();
     setMouseTracking(true);
 }
 
-void ImageViewerV2::hide() {
+void ImageViewerV2::hide()
+{
     setMouseTracking(false);
     QWidget::hide();
 }
 
-void ImageViewerV2::requestScaling() {
-    if(!pixmap || pixmapItem.scale() == 1.0f || (!smoothUpscaling && pixmapItem.scale() >= 1.0f) || movie)
+void ImageViewerV2::requestScaling()
+{
+    if (!pixmap)
         return;
-    if(scaleTimer->isActive())
+
+    const qreal scale = pixmapItem.scale();
+    if (scale == 1.0 || movie) {
+        lastRequestedScale = -1.0f;
+        return;
+    }
+
+    if (!smoothUpscaling && scale >= 1.0) {
+        lastRequestedScale = -1.0f;
+        return;
+    }
+
+    if (scaleTimer->isActive())
         scaleTimer->stop();
-    // request "real" scaling when graphicsscene scaling is insufficient
-    // (it uses a single pass bilinear which is sharp but produces artifacts on low zoom levels)
-    if(currentScale() < FAST_SCALE_THRESHOLD)
-        emit scalingRequested(scaledSizeR() * dpr, mScalingFilter);
-}
 
-bool ImageViewerV2::imageFits() const {
-    if(!pixmap)
-        return true;
-    return (pixmap->width()  <= (viewport()->width()  * dpr) &&
-            pixmap->height() <= (viewport()->height() * dpr));
-}
-
-bool ImageViewerV2::scaledImageFits() const {
-    if(!pixmap)
-        return true;
-    QSize sz = scaledSizeR();
-    return (sz.width()  <= viewport()->width() &&
-            sz.height() <= viewport()->height());
-}
-
-ScalingFilter ImageViewerV2::scalingFilter() const {
-    return mScalingFilter;
-}
-
-QWidget *ImageViewerV2::widget() {
-    return this;
-}
-
-bool ImageViewerV2::hasAnimation() const {
-    return (movie != nullptr);
-}
-
-//  Right button zooming / dragging logic
-//  mouseMoveStartPos: stores the previous mouseMoveEvent() position,
-//                     used to calculate delta.
-//  mousePressPos: used to filter out accidental zoom events
-//  mouseInteraction: tracks which action we are performing since the last mousePressEvent()
-//
-void ImageViewerV2::mousePressEvent(QMouseEvent *event) {
-    if(!pixmap) {
-        QWidget::mousePressEvent(event);
-        return;
-    }
-    mouseMoveStartPos = event->pos();
-    mousePressPos = mouseMoveStartPos;
-    if(event->button() & Qt::RightButton) {
-        setZoomAnchor(event->pos());
+    if (scale < FAST_SCALE_THRESHOLD) {
+        const QSize requested = scaledSizeR() * dpr;
+        if (lastRequestedScale > 0 && qFuzzyCompare(1.0 + scale, 1.0 + lastRequestedScale)) {
+            // avoid repeated identical scale requests
+            return;
+        }
+        lastRequestedScale = static_cast<float>(scale);
+        emit scalingRequested(requested, mScalingFilter);
     } else {
-        QGraphicsView::mousePressEvent(event);
+        lastRequestedScale = -1.0f;
     }
 }
 
-void ImageViewerV2::mouseMoveEvent(QMouseEvent *event) {
-    QWidget::mouseMoveEvent(event);
-    if(!pixmap || mouseInteraction == MouseInteractionState::MOUSE_DRAG || mouseInteraction == MouseInteractionState::MOUSE_WHEEL_ZOOM)
-        return;
+void ImageViewerV2::enableDrags()
+{
+    dragsEnabled = true;
+}
 
-    if(event->buttons() & Qt::LeftButton) {
-        // ---------------- DRAG / PAN -------------------
-        // select which action to start
-        if(mouseInteraction == MouseInteractionState::MOUSE_NONE) {
-            if(scaledImageFits()) {
-                if(dragsEnabled)
-                    mouseInteraction = MouseInteractionState::MOUSE_DRAG_BEGIN;
+void ImageViewerV2::disableDrags()
+{
+    dragsEnabled = false;
+}
+
+// ============================================================================
+// Zoom Operations (with common helper)
+// ============================================================================
+void ImageViewerV2::zoomIn()
+{
+    adjustZoom(true, false);
+}
+
+void ImageViewerV2::zoomInCursor()
+{
+    adjustZoom(true, true);
+}
+
+void ImageViewerV2::zoomOut()
+{
+    adjustZoom(false, false);
+}
+
+void ImageViewerV2::zoomOutCursor()
+{
+    adjustZoom(false, true);
+}
+
+void ImageViewerV2::adjustZoom(bool zoomIn, bool atCursor)
+{
+    if (atCursor && underMouse())
+        setZoomAnchor(mapFromGlobal(cursor().pos()));
+    else
+        setZoomAnchor(viewport()->rect().center());
+
+    const float current = currentScaleInternal();
+
+    float newScale = zoomIn
+        ? current * (1.0f + zoomStep)
+        : current * (1.0f - zoomStep);
+
+    if (useFixedZoomLevels && !zoomLevels.isEmpty()) [[unlikely]] {
+        if (zoomIn) {
+            if (current < zoomLevels.first()) {
+                newScale = qMin(current * (1.0f + zoomStep), zoomLevels.first());
+            } else if (current >= zoomLevels.last()) {
+                newScale = current * (1.0f + zoomStep);
             } else {
-                mouseInteraction = MouseInteractionState::MOUSE_PAN;
-                if(cursor().shape() != Qt::ClosedHandCursor)
-                    setCursor(Qt::ClosedHandCursor);
-            }
-        }
-        // emit a signal to start dnd; set flag to ignore further mouse move events
-        if(mouseInteraction == MouseInteractionState::MOUSE_DRAG_BEGIN) {
-            if( (abs(mousePressPos.x() - event->pos().x()) > dragThreshold) ||
-                 abs(mousePressPos.y() - event->pos().y()) > dragThreshold)
-            {
-                mouseInteraction = MouseInteractionState::MOUSE_NONE;
-                emit draggedOut();
-            }
-        }
-        // panning
-        if(mouseInteraction == MouseInteractionState::MOUSE_PAN) {
-            mousePan(event);
-        }
-        return;
-    } else if(event->buttons() & Qt::RightButton) {
-        // ------------------- ZOOM ----------------------
-        // filter out possible mouse jitter by ignoring low delta drags
-        if(mouseInteraction == MouseInteractionState::MOUSE_ZOOM || abs(mousePressPos.y() - event->pos().y()) > zoomThreshold / dpr) {
-            if(cursor().shape() != Qt::SizeVerCursor) {
-                setCursor(Qt::SizeVerCursor);
-            }
-            mouseInteraction = MouseInteractionState::MOUSE_ZOOM;
-            // avoid visible lags by forcing fast scale for large viewport sizes
-            // this value possibly needs tweaking
-            if(viewport()->width() * viewport()->height() > LARGE_VIEWPORT_SIZE)
-                forceFastScale = true;
-            mouseMoveZoom(event);
-        }
-        return;
-    } else {
-        event->ignore();
-    }
-}
-
-void ImageViewerV2::mouseReleaseEvent(QMouseEvent *event) {
-    unsetCursor();
-    if(forceFastScale) {
-        forceFastScale = false;
-        pixmapItem.setTransformationMode(selectTransformationMode());
-    }
-    if(!pixmap || mouseInteraction == MouseInteractionState::MOUSE_NONE) {
-        QGraphicsView::mouseReleaseEvent(event);
-        event->ignore();
-    }
-    mouseInteraction = MouseInteractionState::MOUSE_NONE;
-}
-
-// warning for future me:
-// for some reason in qgraphicsview wheelEvent is followed by moveEvent (wtf?)
-void ImageViewerV2::wheelEvent(QWheelEvent *event) {
-    #ifdef __APPLE__
-    // this event goes off during force touch with Qt::ScrollPhase being set to begin/end
-    // lets filter these
-    if(event->phase() == Qt::ScrollBegin || event->phase() == Qt::ScrollEnd) {
-        event->accept();
-        return;
-    }
-    #endif
-
-    if(event->buttons() & Qt::RightButton) {
-        event->accept();
-        mouseInteraction = MOUSE_WHEEL_ZOOM;
-        int angleDelta = event->angleDelta().ry();
-        if(angleDelta > 0)
-            zoomInCursor();
-        else if(angleDelta < 0)
-            zoomOutCursor();
-    } else if(event->modifiers() == Qt::NoModifier) {
-        QPoint pixelDelta = event->pixelDelta();
-        QPoint angleDelta = event->angleDelta();
-        /* for reference
-         * linux
-         *   trackpad/xorg:
-         *     pixelDelta = (x,y) OR (0,0)
-         *     angleDelta = (x*scale,y*scale) OR (x,y)
-         *   trackpad/wayland:
-         *     pixelDelta = (x,y)
-         *     angleDelta = (x*scale,y*scale)
-         *   wheel:
-         *     pixelDelta = (0,0)     - libinput <= 1.18
-         *     pixelDelta = (0,120*m) - libinput 1.19
-         *     angleDelta = (0,120*m)
-         * -----------------------------------------
-         * macOS
-         *   trackpad:
-         *     pixelDelta = (x,y)
-         *     angleDelta = (x*scale,y*scale)
-         *   wheel:
-         *     pixelDelta = (0,y*scrollAccel)
-         *     angleDelta = (0,120*m)
-         * -----------------------------------------
-         * windows
-         *   trackpad:
-         *     pixelDelta = (0,0)
-         *     angleDelta = (x,y)
-         *   wheel:
-         *     pixelDelta = (0,0)
-         *     AngleDelta = (0,120*m)
-         */
-
-        bool isWheel = true;
-        if(trackpadDetection) {
-            if(wayland) // we should have scroll phase support
-                isWheel = (event->phase() == Qt::NoScrollPhase);
-            else // fallback to guesswork
-                isWheel = angleDelta.y() && (abs(angleDelta.y())>=120 && !(angleDelta.y() % 60)) && lastTouchpadScroll.elapsed() > 250;
-        }
-        //qDebug() << "isWheel:" << isWheel << " angle / pixel delta:" << angleDelta << pixelDelta << lastTouchpadScroll.elapsed() << event->phase();
-
-        if(!isWheel) {
-            lastTouchpadScroll.restart();
-            event->accept();
-            if(settings->imageScrolling() != ImageScrolling::SCROLL_NONE) {
-                // scroll (high precision)
-                stopPosAnimation();
-                // one of these (pixel/angleDelta) may be multiplied by some scale value
-                // we'll use whichever is larger
-                int dx = abs(angleDelta.x()) > abs(pixelDelta.x()) ? angleDelta.x() : pixelDelta.x();
-                int dy = abs(angleDelta.y()) > abs(pixelDelta.y()) ? angleDelta.y() : pixelDelta.y();
-                hs->setValue(hs->value() - dx * TRACKPAD_SCROLL_MULTIPLIER);
-                vs->setValue(vs->value() - dy * TRACKPAD_SCROLL_MULTIPLIER);
-                centerIfNecessary();
-                snapToEdges();
-            }
-        } else if(isWheel && settings->imageScrolling() == SCROLL_BY_TRACKPAD_AND_WHEEL) {
-            // scroll by interval
-            bool scrollable = false;
-            QRect imgRect = scaledRectR();
-            // shift by 2px in case of img edge misalignment
-            // todo: maybe even increase it to skip small distance scrolls?
-            if((event->angleDelta().y() < 0 && imgRect.bottom() > height() + 2) ||
-               (event->angleDelta().y() > 0 && imgRect.top()    < -2))
-            {
-                event->accept();
-                scroll(0, -angleDelta.y() * WHEEL_SCROLL_MULTIPLIER * settings->mouseScrollingSpeed(), true);
-            } else {
-                event->ignore(); // not scrollable; passthrough event
+                auto it = std::upper_bound(zoomLevels.cbegin(), zoomLevels.cend(), current);
+                if (it != zoomLevels.cend())
+                    newScale = *it;
             }
         } else {
-           event->ignore();
-           QWidget::wheelEvent(event);
+            if (current > zoomLevels.last()) {
+                newScale = qMax(zoomLevels.last(), current * (1.0f - zoomStep));
+            } else if (current <= zoomLevels.first()) {
+                newScale = current * (1.0f - zoomStep);
+            } else {
+                auto it = std::lower_bound(zoomLevels.cbegin(), zoomLevels.cend(), current);
+                if (it != zoomLevels.cbegin())
+                    newScale = *std::prev(it);
+            }
         }
-        saveViewportPos();
-    } else {
-        event->ignore();
-        QWidget::wheelEvent(event);
     }
-}
-
-void ImageViewerV2::showEvent(QShowEvent *event) {
-    QGraphicsView::showEvent(event);
-    // ensure we are properly resized
-    qApp->processEvents();
-    // reapply fitmode to fix viewport position
-    if(imageFitMode == FIT_ORIGINAL)
-        applyFitMode();
-}
-
-void ImageViewerV2::drawBackground(QPainter *painter, const QRectF &rect) {
-    QGraphicsView::drawBackground(painter, rect);
-    if(!isDisplaying() || !transparencyGrid || !pixmap->hasAlphaChannel())
-        return;
-    painter->drawTiledPixmap(pixmapItem.sceneBoundingRect(), *checkboard);
-}
-
-// simple pan behavior (cursor stops at the screen edges)
-inline
-void ImageViewerV2::mousePan(QMouseEvent *event) {
-    if(scaledImageFits())
-        return;
-    mouseMoveStartPos -= event->pos();
-    scroll(mouseMoveStartPos.x(), mouseMoveStartPos.y(), false);
-    mouseMoveStartPos = event->pos();
-    saveViewportPos();
-}
-
-//  zooming while the right button is pressed
-//  note: on reaching min zoom level the fitMode is set to FIT_WINDOW;
-//        mid-zoom it is set to FIT_FREE.
-//        FIT_FREE mode does not persist when changing images.
-inline
-void ImageViewerV2::mouseMoveZoom(QMouseEvent *event) {
-    float stepMultiplier = 0.003f; // this one feels ok
-    int currentPos = event->pos().y();
-    int moveDistance = mouseMoveStartPos.y() - currentPos;
-    float newScale = currentScale() * (1.0f + stepMultiplier * moveDistance * dpr);
-    mouseMoveStartPos = event->pos();
-    imageFitMode = FIT_FREE;
 
     zoomAnchored(newScale);
     centerIfNecessary();
     snapToEdges();
-    if(pixmapItem.scale() == fitWindowScale)
+
+    imageFitMode = FIT_FREE;
+
+    if (pixmapItem.scale() == fitWindowScale)
         imageFitMode = FIT_WINDOW;
-    else if(pixmapItem.scale() == fitWindowStretchScale)
+    else if (pixmapItem.scale() == fitWindowStretchScale)
         imageFitMode = FIT_WINDOW_STRETCH;
 }
 
-// scale at which current image fills the window
-void ImageViewerV2::updateFitWindowScale() {
-    float scaleFitX = (float) viewport()->width()  * dpr / pixmap->width();
-    float scaleFitY = (float) viewport()->height() * dpr / pixmap->height();
-    if(scaleFitX < scaleFitY) {
-        fitWindowScale = scaleFitX;
-    } else {
-        fitWindowScale = scaleFitY;
-    }
-    if(expandImage && fitWindowScale > expandLimit)
+void ImageViewerV2::setZoomAnchor(QPoint viewportPos)
+{
+    zoomAnchor = QPair<QPointF, QPoint>(
+        pixmapItem.mapFromScene(mapToScene(viewportPos)),
+        viewportPos
+    );
+}
+
+void ImageViewerV2::zoomAnchored(float newScale)
+{
+    const float current = currentScaleInternal();
+    if (current == newScale)
+        return;
+
+    const QPoint viewportCenter = viewport()->rect().center();
+    const QPointF sceneCenter = mapToScene(viewportCenter);
+
+    doZoom(newScale);
+
+    const QPointF anchorScene =
+        pixmapItem.mapToScene(zoomAnchor.first);
+
+    const QPoint mapped =
+        mapFromScene(anchorScene);
+
+    const QPointF diff =
+        zoomAnchor.second - mapped;
+
+    centerOn(sceneCenter - diff);
+
+    requestScaling();
+}
+
+void ImageViewerV2::doZoom(float newScale)
+{
+    if (!pixmap)
+        return;
+
+    newScale = qBound(minScale, newScale, maxScale);
+
+    const float current = currentScaleInternal();
+    if (qFuzzyCompare(1.0f + newScale, 1.0f + current))
+        return;
+
+    // ✅ 关键：保持当前 scene 中心不变
+    const QPoint viewportCenter = viewport()->rect().center();
+    const QPointF sceneCenterBefore = mapToScene(viewportCenter);
+
+    pixmapItem.setScale(newScale);
+    pixmapItem.setTransformationMode(selectTransformationMode());
+    swapToOriginalPixmap();
+
+    // ✅ 恢复中心（防止偏移）
+    centerOn(sceneCenterBefore);
+
+    emit scaleChanged(newScale);
+}
+
+void ImageViewerV2::swapToOriginalPixmap()
+{
+    if (!pixmap || !pixmapItemScaled.isVisible())
+        return;
+
+    pixmapItemScaled.hide();
+    pixmapItemScaled.setPixmap(QPixmap());
+    pixmapScaled = QPixmap();
+    pixmapItem.show();
+}
+
+// ============================================================================
+// Fit Mode Operations
+// ============================================================================
+void ImageViewerV2::updateFitWindowScale()
+{
+    float scaleFitX = static_cast<float>(viewport()->width()) * dpr / static_cast<float>(pixmap->width());
+    float scaleFitY = static_cast<float>(viewport()->height()) * dpr / static_cast<float>(pixmap->height());
+
+    fitWindowScale = qMin(scaleFitX, scaleFitY);
+
+    if (expandImage && fitWindowScale > expandLimit)
         fitWindowScale = expandLimit;
 }
 
-void ImageViewerV2::updateFitWindowStretchScale() {
-    if(!pixmap)
+void ImageViewerV2::updateFitWindowStretchScale()
+{
+    if (!pixmap)
         return;
 
-    float scaleFitY = (float) viewport()->height() * dpr / pixmap->height();
+    fitWindowStretchScale = static_cast<float>(viewport()->height()) * dpr / static_cast<float>(pixmap->height());
 
-    // For "Fit in window (stretch)", we always use height-based scaling
-    // This ensures the full image is always visible while stretching to fill the window height
-    fitWindowStretchScale = scaleFitY;
-
-    if(expandImage && fitWindowStretchScale > expandLimit)
+    if (expandImage && fitWindowStretchScale > expandLimit)
         fitWindowStretchScale = expandLimit;
 }
 
-void ImageViewerV2::updateMinScale() {
-    if(!pixmap)
+void ImageViewerV2::updateMinScale()
+{
+    if (!pixmap)
         return;
+
     updateFitWindowScale();
     updateFitWindowStretchScale();
-    if(settings->unlockMinZoom()) {
-        if(!pixmap->isNull())
-            minScale = qMax(10./pixmap->width(), 10./pixmap->height());
+
+    if (settings->unlockMinZoom()) {
+        if (!pixmap->isNull())
+            minScale = static_cast<float>(qMax(10. / pixmap->width(), 10. / pixmap->height()));
         else
             minScale = 1.0f;
     } else {
-        if(imageFits())
-            minScale = 1.0f;
-        else
-            minScale = fitWindowScale;
+        minScale = imageFitsInternal() ? 1.0f : fitWindowScale;
     }
-    if(mViewLock != LOCK_NONE && lockedScale < minScale)
+
+    if (mViewLock != LOCK_NONE && lockedScale < minScale)
         minScale = lockedScale;
 }
 
-void ImageViewerV2::fitWidth() {
-    if(!pixmap)
+void ImageViewerV2::fitWidth()
+{
+    if (!pixmap)
         return;
-    float scaleX = (float)viewport()->width() * dpr / pixmap->width();
-    if(!expandImage && scaleX > 1.0f)
+
+    float scaleX = static_cast<float>(viewport()->width()) * dpr / static_cast<float>(pixmap->width());
+
+    if (!expandImage && scaleX > 1.0f)
         scaleX = 1.0f;
-    if(scaleX > expandLimit)
+    if (scaleX > expandLimit)
         scaleX = expandLimit;
-    if(currentScale() != scaleX) {
+
+    if (currentScaleInternal() != scaleX) {
         swapToOriginalPixmap();
         doZoom(scaleX);
     }
+
     centerIfNecessary();
-    // just center somewhere at the top then do snap
-    if(scaledSizeR().height() > viewport()->height()) {
+
+    if (scaledSizeR().height() > viewport()->height()) {
         QPointF centerTarget = mapToScene(viewport()->rect()).boundingRect().center();
         centerTarget.setY(0);
         centerOn(centerTarget);
     }
+
     snapToEdges();
 }
 
-void ImageViewerV2::fitWindow() {
-    if(!pixmap)
+void ImageViewerV2::fitWindow()
+{
+    if (!pixmap)
         return;
-    if(imageFits() && !expandImage) {
+
+    if (imageFitsInternal() && !expandImage) {
         fitNormal();
     } else {
-        if(currentScale() != fitWindowScale) {
+        if (currentScaleInternal() != fitWindowScale) {
             swapToOriginalPixmap();
             doZoom(fitWindowScale);
         }
-        // There's either a qt bug or I am misusing something.
-        // First call to scrollbar->setValue() produces wrong results
-        // - unless when called from eventloop
-        if(scrollBarWorkaround) {
+
+        if (scrollBarWorkaround) {
             scrollBarWorkaround = false;
-            QTimer::singleShot(0, this, SLOT(centerOnPixmap()));
+            QTimer::singleShot(0, this, &ImageViewerV2::centerOnPixmap);
         } else {
             centerOnPixmap();
         }
     }
 }
 
-void ImageViewerV2::fitNormal() {
+void ImageViewerV2::fitNormal()
+{
     fitFree(1.0f);
 }
 
-void ImageViewerV2::fitWindowStretch() {
-    if(!pixmap)
+void ImageViewerV2::fitWindowStretch()
+{
+    if (!pixmap)
         return;
 
-    // Update the stretch scale calculation
     updateFitWindowStretchScale();
 
-    if(currentScale() != fitWindowStretchScale) {
+    if (currentScaleInternal() != fitWindowStretchScale) {
         swapToOriginalPixmap();
         doZoom(fitWindowStretchScale);
     }
 
-    // Handle scrollbar workaround similar to fitWindow()
-    if(scrollBarWorkaround) {
+    if (scrollBarWorkaround) {
         scrollBarWorkaround = false;
-        QTimer::singleShot(0, this, SLOT(centerOnPixmap()));
+        QTimer::singleShot(0, this, &ImageViewerV2::centerOnPixmap);
     } else {
         centerOnPixmap();
     }
 }
 
-void ImageViewerV2::fitFree(float scale) {
-    if(!pixmap)
+void ImageViewerV2::fitFree(float scale)
+{
+    if (!pixmap)
         return;
-    if(focusIn1to1 == FOCUS_TOP) {
+
+    if (focusIn1to1 == FOCUS_TOP) {
         doZoom(scale);
         centerIfNecessary();
-        if(scaledSizeR().height() > viewport()->height()) {
+        if (scaledSizeR().height() > viewport()->height()) {
             QPointF centerTarget = pixmapItem.sceneBoundingRect().center();
             centerTarget.setY(0);
             centerOn(centerTarget);
         }
         snapToEdges();
     } else {
-        if(focusIn1to1 == FOCUS_CENTER)
+        if (focusIn1to1 == FOCUS_CENTER)
             setZoomAnchor(viewport()->rect().center());
         else
             setZoomAnchor(mapFromGlobal(cursor().pos()));
+
         zoomAnchored(scale);
         centerIfNecessary();
         snapToEdges();
     }
 }
 
-void ImageViewerV2::applyFitMode() {
-    switch(imageFitMode) {
-        case FIT_ORIGINAL:
-            fitNormal();
-            break;
-        case FIT_WIDTH:
-            fitWidth();
-            break;
-        case FIT_WINDOW:
-            fitWindow();
-            break;
-        case FIT_WINDOW_STRETCH:
-            fitWindowStretch();
-            break;
-        default:
-            break;
+void ImageViewerV2::applyFitMode()
+{
+    switch (imageFitMode) {
+        case FIT_ORIGINAL:       fitNormal(); break;
+        case FIT_WIDTH:          fitWidth(); break;
+        case FIT_WINDOW:         fitWindow(); break;
+        case FIT_WINDOW_STRETCH: fitWindowStretch(); break;
+        default: break;
     }
 }
 
-// public, sends scale request
-void ImageViewerV2::setFitMode(ImageFitMode newMode) {
-    if(scaleTimer->isActive())
-        scaleTimer->stop();
-    stopPosAnimation();
-    imageFitMode = newMode;
-    applyFitMode();
-    requestScaling();
+void ImageViewerV2::setFitOriginal()
+{
+    setFitModeImpl(FIT_ORIGINAL);
 }
 
-// public, sends scale request
-void ImageViewerV2::setFitOriginal() {
-    setFitMode(FIT_ORIGINAL);
+void ImageViewerV2::setFitWidth()
+{
+    setFitModeImpl(FIT_WIDTH);
 }
 
-// public, sends scale request
-void ImageViewerV2::setFitWidth() {
-    setFitMode(FIT_WIDTH);
-    requestScaling();
+void ImageViewerV2::setFitWindow()
+{
+    setFitModeImpl(FIT_WINDOW);
 }
 
-// public, sends scale request
-void ImageViewerV2::setFitWindow() {
-    setFitMode(FIT_WINDOW);
-    requestScaling();
+void ImageViewerV2::setFitWindowStretch()
+{
+    setFitModeImpl(FIT_WINDOW_STRETCH);
 }
 
-// public, sends scale request
-void ImageViewerV2::setFitWindowStretch() {
-    setFitMode(FIT_WINDOW_STRETCH);
-    requestScaling();
-}
-
-void ImageViewerV2::resizeEvent(QResizeEvent *event) {
-    QGraphicsView::resizeEvent(event);
-    // reset this so we won't generate unnecessary drag'n'drop event
-    mousePressPos = mapFromGlobal(cursor().pos());
-    // Qt emits some unnecessary resizeEvents on startup
-    // so we try to ignore them
-    if(parentWidget()->isVisible()) {
-        stopPosAnimation();
-        updateMinScale();
-        if(imageFitMode == FIT_FREE || imageFitMode == FIT_ORIGINAL) {
-            centerIfNecessary();
-            snapToEdges();
-        } else {
-            applyFitMode();
-        }
-        update();
-        if(scaleTimer->isActive())
-            scaleTimer->stop();
-        scaleTimer->start();
-        saveViewportPos();
-    }
-}
-
-void ImageViewerV2::centerOnPixmap() {
-    auto imgRect = pixmapItem.sceneBoundingRect();
-    auto vport = mapToScene(viewport()->geometry()).boundingRect();
-    hs->setValue(pixmapItem.offset().x() - (int)(vport.width()  - imgRect.width())  / 2);
-    vs->setValue(pixmapItem.offset().y() - (int)(vport.height() - imgRect.height()) / 2);
-}
-
-void ImageViewerV2::stopPosAnimation() {
-    if(scrollTimeLineX->state() == QTimeLine::Running)
-        scrollTimeLineX->stop();
-    if(scrollTimeLineY->state() == QTimeLine::Running)
-        scrollTimeLineY->stop();
-}
-
-inline
-void ImageViewerV2::scroll(int dx, int dy, bool smooth) {
-    if(smooth) {
-        scrollSmooth(dx, dy);
-    } else {
-        scrollPrecise(dx, dy);
-    }
-}
-
-void ImageViewerV2::scrollSmooth(int dx, int dy) {
-    if(dx) {
-        bool redirect = false;
-        int currentXPos = hs->value();
-        int newEndFrame = currentXPos + static_cast<int>(dx);
-        if( (newEndFrame < currentXPos && currentXPos < scrollTimeLineX->endFrame()) ||
-            (newEndFrame > currentXPos && currentXPos > scrollTimeLineX->endFrame()) )
-        {
-            redirect = true;
-        }
-        if(scrollTimeLineX->state() == QTimeLine::Running) {
-            int oldEndFrame = scrollTimeLineX->endFrame();
-            //if(oldEndFrame == currentYPos)
-            //    createScrollTimeLine();
-            if(!redirect)
-                newEndFrame = oldEndFrame + static_cast<int>(dx);
-        }
-        scrollTimeLineX->stop();
-        scrollTimeLineX->setFrameRange(currentXPos, newEndFrame);
-        scrollTimeLineX->start();
-    }
-    if(dy) {
-        bool redirect = false;
-        int currentYPos = vs->value();
-        int newEndFrame = currentYPos + static_cast<int>(dy);
-        if( (newEndFrame < currentYPos && currentYPos < scrollTimeLineY->endFrame()) ||
-            (newEndFrame > currentYPos && currentYPos > scrollTimeLineY->endFrame()) )
-        {
-            redirect = true;
-        }
-        if(scrollTimeLineY->state() == QTimeLine::Running) {
-            int oldEndFrame = scrollTimeLineY->endFrame();
-            //if(oldEndFrame == currentYPos)
-            //    createScrollTimeLine();
-            if(!redirect)
-                newEndFrame = oldEndFrame + static_cast<int>(dy);
-        }
-        scrollTimeLineY->stop();
-        scrollTimeLineY->setFrameRange(currentYPos, newEndFrame);
-        scrollTimeLineY->start();
-    }
-    saveViewportPos();
-}
-
-void ImageViewerV2::scrollPrecise(int dx, int dy) {
-    stopPosAnimation();
-    hs->setValue(hs->value() + dx);
-    vs->setValue(vs->value() + dy);
-    centerIfNecessary();
-    snapToEdges();
-    saveViewportPos();
-}
-
-// used by scrollTimeLine
-void ImageViewerV2::scrollToX(int x) {
-    hs->setValue(x);
-    centerIfNecessary();
-    snapToEdges();
-    update();
-    qApp->processEvents();
-}
-
-// used by scrollTimeLine
-void ImageViewerV2::scrollToY(int y) {
-    vs->setValue(y);
-    centerIfNecessary();
-    snapToEdges();
-    update();
-    qApp->processEvents();
-}
-
-void ImageViewerV2::onScrollTimelineFinished() {
-    saveViewportPos();
-}
-
-void ImageViewerV2::swapToOriginalPixmap() {
-    if(!pixmap || !pixmapItemScaled.isVisible())
+void ImageViewerV2::centerOnPixmap()
+{
+    if (!pixmap)
         return;
-    pixmapItemScaled.hide();
-    pixmapItemScaled.setPixmap(QPixmap());
-    pixmapScaled.reset(nullptr);
-    pixmapItem.show();
+
+    const QRectF img = pixmapItem.sceneBoundingRect();
+
+    const qreal x = img.center().x();
+    const qreal y = img.center().y();
+
+    centerOn(x, y);
 }
 
-void ImageViewerV2::setZoomAnchor(QPoint viewportPos) {
-    zoomAnchor = QPair<QPointF, QPoint>(pixmapItem.mapFromScene(mapToScene(viewportPos)),
-                       viewportPos);
-}
-
-void ImageViewerV2::zoomAnchored(float newScale) {
-    if(currentScale() != newScale) {
-        QPointF vportCenter = mapToScene(viewport()->geometry()).boundingRect().center();
-        doZoom(newScale);
-        // calculate shift to adjust viewport center
-        // we do this in viewport coordinates to avoid any rounding errors
-        QPointF diff = zoomAnchor.second - mapFromScene(pixmapItem.mapToScene(zoomAnchor.first));
-        centerOn(vportCenter - diff);
-        requestScaling();
-    }
-}
-
-// zoom in around viewport center
-void ImageViewerV2::zoomIn() {
-    doZoomIn(false);
-}
-
-// zoom in around cursor if its inside window
-void ImageViewerV2::zoomInCursor() {
-    doZoomIn(true);
-}
-
-void ImageViewerV2::doZoomIn(bool atCursor) {
-    if(atCursor && underMouse())
-        setZoomAnchor(mapFromGlobal(cursor().pos()));
-    else
-        setZoomAnchor(viewport()->rect().center());
-    float newScale = currentScale() * (1.0f + zoomStep);
-    if(useFixedZoomLevels && zoomLevels.count()) {
-        if(currentScale() < zoomLevels.first()) {
-            newScale = qMin(currentScale() * (1.0f + zoomStep), zoomLevels.first());
-        } else if(currentScale() >= zoomLevels.last()) {
-            newScale = currentScale() * (1.0f + zoomStep);
-        } else {
-            for(int i = 0; i < zoomLevels.count(); i++) {
-                float level = zoomLevels.at(i);
-                if(currentScale() < level) {
-                    newScale = level;
-                    break;
-                }
-            }
-        }
-    }
-    zoomAnchored(newScale);
-    centerIfNecessary();
-    snapToEdges();
-    imageFitMode = FIT_FREE;
-    if(pixmapItem.scale() == fitWindowScale)
-        imageFitMode = FIT_WINDOW;
-    else if(pixmapItem.scale() == fitWindowStretchScale)
-        imageFitMode = FIT_WINDOW_STRETCH;
-}
-
-// zoom out around viewport center
-void ImageViewerV2::zoomOut() {
-    doZoomOut(false);
-}
-
-// zoom out around cursor if its inside window
-void ImageViewerV2::zoomOutCursor() {
-    doZoomOut(true);
-}
-
-void ImageViewerV2::doZoomOut(bool atCursor) {
-    if(atCursor && underMouse())
-        setZoomAnchor(mapFromGlobal(cursor().pos()));
-    else
-        setZoomAnchor(viewport()->rect().center());
-    float newScale = currentScale() * (1.0f - zoomStep);
-    if(useFixedZoomLevels && zoomLevels.count()) {
-        if(currentScale() > zoomLevels.last()) {
-            newScale = qMax(zoomLevels.last(), currentScale() * (1.0f - zoomStep));
-        } else if(currentScale() <= zoomLevels.first()) {
-            newScale = currentScale() * (1.0f - zoomStep);
-        } else {
-            for(int i = zoomLevels.count() - 1; i >= 0; i--) {
-                float level = zoomLevels.at(i);
-                if(currentScale() > level) {
-                    newScale = level;
-                    break;
-                }
-            }
-        }
-    }
-    zoomAnchored(newScale);
-    centerIfNecessary();
-    snapToEdges();
-    imageFitMode = FIT_FREE;
-    if(pixmapItem.scale() == fitWindowScale)
-        imageFitMode = FIT_WINDOW;
-    else if(pixmapItem.scale() == fitWindowStretchScale)
-        imageFitMode = FIT_WINDOW_STRETCH;
-}
-
-void ImageViewerV2::toggleLockZoom() {
-    if(!isDisplaying())
+void ImageViewerV2::centerIfNecessary()
+{
+    if (!pixmap)
         return;
-    if(mViewLock != LOCK_ZOOM) {
+
+    const QRectF img = pixmapItem.sceneBoundingRect();
+    QPointF center = mapToScene(viewport()->rect().center());
+
+    const int viewportW = viewport()->width();
+    const int viewportH = viewport()->height();
+
+    bool changed = false;
+
+    if (qRound(img.width()) <= viewportW) {
+        center.setX(img.center().x());
+        changed = true;
+    }
+
+    if (qRound(img.height()) <= viewportH) {
+        center.setY(img.center().y());
+        changed = true;
+    }
+
+    if (changed)
+        centerOn(center);
+}
+
+void ImageViewerV2::snapToEdges()
+{
+    const QRectF imgScene = pixmapItem.sceneBoundingRect();
+    const QRectF vportScene = mapToScene(viewport()->rect()).boundingRect();
+
+    const QPointF centerTarget = vportScene.center();
+
+    qreal xShift = 0.0;
+    qreal yShift = 0.0;
+
+    if (imgScene.width() > vportScene.width()) {
+        if (imgScene.left() > vportScene.left())
+            xShift = imgScene.left() - vportScene.left();
+        else if (imgScene.right() < vportScene.right())
+            xShift = imgScene.right() - vportScene.right();
+    }
+
+    if (imgScene.height() > vportScene.height()) {
+        if (imgScene.top() > vportScene.top())
+            yShift = imgScene.top() - vportScene.top();
+        else if (imgScene.bottom() < vportScene.bottom())
+            yShift = imgScene.bottom() - vportScene.bottom();
+    }
+
+    centerOn(centerTarget + QPointF(xShift, yShift));
+}
+
+// ============================================================================
+// View Lock Operations
+// ============================================================================
+void ImageViewerV2::toggleLockZoom()
+{
+    if (!isDisplaying())
+        return;
+
+    if (mViewLock != LOCK_ZOOM) {
         mViewLock = LOCK_ZOOM;
         lockZoom();
     } else {
@@ -1170,20 +1182,24 @@ void ImageViewerV2::toggleLockZoom() {
     }
 }
 
-bool ImageViewerV2::lockZoomEnabled() {
+bool ImageViewerV2::lockZoomEnabled() const
+{
     return (mViewLock == LOCK_ZOOM);
 }
 
-void ImageViewerV2::lockZoom() {
-    lockedScale = pixmapItem.scale();
+void ImageViewerV2::lockZoom()
+{
+    lockedScale = static_cast<float>(pixmapItem.scale());
     imageFitMode = FIT_FREE;
     saveViewportPos();
 }
 
-void ImageViewerV2::toggleLockView() {
-    if(!isDisplaying())
+void ImageViewerV2::toggleLockView()
+{
+    if (!isDisplaying())
         return;
-    if(mViewLock != LOCK_ALL) {
+
+    if (mViewLock != LOCK_ALL) {
         mViewLock = LOCK_ALL;
         lockZoom();
         saveViewportPos();
@@ -1192,117 +1208,371 @@ void ImageViewerV2::toggleLockView() {
     }
 }
 
-bool ImageViewerV2::lockViewEnabled() {
+bool ImageViewerV2::lockViewEnabled() const
+{
     return (mViewLock == LOCK_ALL);
 }
 
-// savedViewportPos is [0...1][0...1]
-// values are where viewport center is on the image
-void ImageViewerV2::saveViewportPos() {
-    if(mViewLock != LOCK_ALL)
+void ImageViewerV2::saveViewportPos()
+{
+    if (mViewLock != LOCK_ALL)
         return;
-    QGraphicsPixmapItem *item = &pixmapItem;
-    QPointF sceneCenter = mapToScene( viewport()->rect().center() ) + QPointF(1,1);
-    auto itemRect = item->sceneBoundingRect();
-    savedViewportPos.setX(qBound(qreal(0), (sceneCenter.x() - itemRect.left()) / itemRect.width(),  qreal(1)));
-    savedViewportPos.setY(qBound(qreal(0), (sceneCenter.y() - itemRect.top())  / itemRect.height(), qreal(1)));
+
+    const QRectF itemRect = pixmapItem.sceneBoundingRect();
+
+    const QPointF sceneCenter =
+        mapToScene(viewport()->rect().center());
+
+    savedViewportPos.setX(qBound(
+        0.0,
+        (sceneCenter.x() - itemRect.left()) / itemRect.width(),
+        1.0));
+
+    savedViewportPos.setY(qBound(
+        0.0,
+        (sceneCenter.y() - itemRect.top()) / itemRect.height(),
+        1.0));
 }
 
-void ImageViewerV2::applySavedViewportPos() {
-    QGraphicsPixmapItem *item = &pixmapItem;
-    auto itemRect = item->sceneBoundingRect();
-    QPointF newScenePos;
-    newScenePos.setX(itemRect.left() + itemRect.width()  * savedViewportPos.x());
-    newScenePos.setY(itemRect.top()  + itemRect.height() * savedViewportPos.y());
+void ImageViewerV2::applySavedViewportPos()
+{
+    const QRectF itemRect = pixmapItem.sceneBoundingRect();
+
+    const QPointF newScenePos(
+        itemRect.left() + itemRect.width() * savedViewportPos.x(),
+        itemRect.top() + itemRect.height() * savedViewportPos.y()
+    );
+
     centerOn(newScenePos);
     centerIfNecessary();
     snapToEdges();
 }
 
-void ImageViewerV2::centerIfNecessary() {
-    if(!pixmap)
+// ============================================================================
+// Mouse Event Handlers
+// ============================================================================
+void ImageViewerV2::mousePressEvent(QMouseEvent* event)
+{
+    if (!pixmap) {
+        QGraphicsView::mousePressEvent(event);
         return;
-    QSize sz = scaledSizeR();
-    auto imgRect = pixmapItem.sceneBoundingRect();
-    auto vport = mapToScene(viewport()->geometry()).boundingRect();
-    if(sz.width() <= viewport()->width())
-        hs->setValue(pixmapItem.offset().x() - (int)(vport.width()  - imgRect.width())  / 2);
-    if(sz.height() <= viewport()->height())
-        vs->setValue(pixmapItem.offset().y() - (int)(vport.height() - imgRect.height()) / 2);
+    }
+
+    mouseMoveStartPos = event->pos();
+    mousePressPos = mouseMoveStartPos;
+
+    if (event->button() & Qt::RightButton) {
+        setZoomAnchor(event->pos());
+    } else {
+        QGraphicsView::mousePressEvent(event);
+    }
 }
 
-void ImageViewerV2::snapToEdges() {
+void ImageViewerV2::mouseMoveEvent(QMouseEvent* event)
+{
+    QGraphicsView::mouseMoveEvent(event);
+
+    if (!pixmap || mouseInteraction == MOUSE_DRAG || mouseInteraction == MOUSE_WHEEL_ZOOM)
+        return;
+
+    if (event->buttons() & Qt::LeftButton) {
+        if (mouseInteraction == MOUSE_NONE) {
+            if (scaledImageFits()) {
+                if (dragsEnabled)
+                    mouseInteraction = MOUSE_DRAG_BEGIN;
+            } else {
+                mouseInteraction = MOUSE_PAN;
+                if (cursor().shape() != Qt::ClosedHandCursor)
+                    setCursor(Qt::ClosedHandCursor);
+            }
+        }
+
+        if (mouseInteraction == MOUSE_DRAG_BEGIN) {
+            if ((abs(mousePressPos.x() - event->pos().x()) > dragThreshold) ||
+                (abs(mousePressPos.y() - event->pos().y()) > dragThreshold)) {
+                mouseInteraction = MOUSE_NONE;
+                emit draggedOut();
+            }
+        }
+
+        if (mouseInteraction == MOUSE_PAN) {
+            mousePan(event);
+        }
+        return;
+    }
+
+    if (event->buttons() & Qt::RightButton) {
+        if (mouseInteraction == MOUSE_ZOOM ||
+            static_cast<float>(std::abs(mousePressPos.y() - event->pos().y())) >
+                static_cast<float>(zoomThreshold) / dpr) {
+            if (cursor().shape() != Qt::SizeVerCursor)
+                setCursor(Qt::SizeVerCursor);
+
+            mouseInteraction = MOUSE_ZOOM;
+
+            if (viewport()->width() * viewport()->height() > LARGE_VIEWPORT_SIZE)
+                forceFastScale = true;
+
+            mouseMoveZoom(event);
+        }
+        return;
+    }
+
+    event->ignore();
+}
+
+void ImageViewerV2::mouseReleaseEvent(QMouseEvent* event)
+{
+    unsetCursor();
+
+    if (forceFastScale) {
+        forceFastScale = false;
+        pixmapItem.setTransformationMode(selectTransformationMode());
+    }
+
+    if (!pixmap || mouseInteraction == MOUSE_NONE) {
+        QGraphicsView::mouseReleaseEvent(event);
+        event->ignore();
+    }
+
+    mouseInteraction = MOUSE_NONE;
+}
+
+void ImageViewerV2::mousePan(QMouseEvent* event)
+{
+    if (scaledImageFits())
+        return;
+
+    mouseMoveStartPos -= event->pos();
+    scroll(mouseMoveStartPos.x(), mouseMoveStartPos.y(), false);
+    mouseMoveStartPos = event->pos();
+    saveViewportPos();
+}
+
+void ImageViewerV2::mouseMoveZoom(QMouseEvent* event)
+{
+    const float stepMultiplier = 0.003f;
+    int moveDistance = mouseMoveStartPos.y() - event->pos().y();
+    float newScale = currentScaleInternal() * (1.0f + stepMultiplier * static_cast<float>(moveDistance) * dpr);
+    mouseMoveStartPos = event->pos();
+    imageFitMode = FIT_FREE;
+
+    zoomAnchored(newScale);
+    centerIfNecessary();
+    snapToEdges();
+
+    if (pixmapItem.scale() == fitWindowScale)
+        imageFitMode = FIT_WINDOW;
+    else if (pixmapItem.scale() == fitWindowStretchScale)
+        imageFitMode = FIT_WINDOW_STRETCH;
+}
+
+void ImageViewerV2::wheelEvent(QWheelEvent* event)
+{
+#ifdef __APPLE__
+    if (event->phase() == Qt::ScrollBegin || event->phase() == Qt::ScrollEnd) {
+        event->accept();
+        return;
+    }
+#endif
+
+    if (event->buttons() & Qt::RightButton) {
+        handleWheelZoom(event);
+        return;
+    }
+
+    if (event->modifiers() != Qt::NoModifier) {
+        event->ignore();
+        QGraphicsView::wheelEvent(event);
+        return;
+    }
+
+    QPoint angleDelta = event->angleDelta();
+
+    bool isWheel = true;
+    if (trackpadDetection) {
+        if (wayland)
+            isWheel = (event->phase() == Qt::NoScrollPhase);
+        else
+            isWheel = angleDelta.y() &&
+                      (abs(angleDelta.y()) >= 120 &&
+                      !(angleDelta.y() % 60)) &&
+                      lastTouchpadScroll.elapsed() > 250;
+    }
+
+    if (!isWheel) {
+        handleTrackpadScroll(event);
+    } else if (settings->imageScrolling() == SCROLL_BY_TRACKPAD_AND_WHEEL) {
+        handleMouseWheelScroll(event);
+    } else {
+        event->ignore();
+        QGraphicsView::wheelEvent(event);
+    }
+
+    saveViewportPos();
+}
+
+void ImageViewerV2::handleWheelZoom(QWheelEvent* event)
+{
+    event->accept();
+    mouseInteraction = MOUSE_WHEEL_ZOOM;
+    int delta = event->angleDelta().ry();
+    if (delta > 0)
+        zoomInCursor();
+    else if (delta < 0)
+        zoomOutCursor();
+}
+
+void ImageViewerV2::handleTrackpadScroll(QWheelEvent* event)
+{
+    lastTouchpadScroll.restart();
+    event->accept();
+
+    if (settings->imageScrolling() != SCROLL_NONE) {
+        stopPosAnimation();
+        const QPoint pixelDelta = event->pixelDelta();
+        const QPoint angleDelta = event->angleDelta();
+        const int dx = qAbs(angleDelta.x()) > qAbs(pixelDelta.x()) ? angleDelta.x() : pixelDelta.x();
+        const int dy = qAbs(angleDelta.y()) > qAbs(pixelDelta.y()) ? angleDelta.y() : pixelDelta.y();
+
+        const int newH = qRound(horizontalScroll->value() - dx * TRACKPAD_SCROLL_MULTIPLIER);
+        const int newV = qRound(verticalScroll->value() - dy * TRACKPAD_SCROLL_MULTIPLIER);
+
+        horizontalScroll->setValue(newH);
+        verticalScroll->setValue(newV);
+
+        centerIfNecessary();
+        snapToEdges();
+    }
+}
+
+void ImageViewerV2::handleMouseWheelScroll(QWheelEvent* event)
+{
     QRect imgRect = scaledRectR();
-    // current vport center
-    QPointF centerTarget = mapToScene(viewport()->rect()).boundingRect().center();
-    qreal xShift = 0;
-    qreal yShift = 0;
-    if(imgRect.width() > width()) {
-        if(imgRect.left() > 0)
-            xShift = imgRect.left();
-        else if(imgRect.right() < width())
-            xShift = imgRect.right() - width();
+    int delta = event->angleDelta().y();
+
+    if ((delta < 0 && imgRect.bottom() > height() + 2) ||
+        (delta > 0 && imgRect.top() < -2)) {
+        event->accept();
+        scroll(0, qRound(-delta * WHEEL_SCROLL_MULTIPLIER * settings->mouseScrollingSpeed()), true);
+    } else {
+        event->ignore();
     }
-    if(imgRect.height() > height()) {
-        if(imgRect.top() > 0)
-            yShift = imgRect.top();
-        else if(imgRect.bottom() < height())
-            yShift = imgRect.bottom() - height();
-    }
-    centerOn(centerTarget + QPointF(xShift, yShift));
 }
 
-void ImageViewerV2::doZoom(float newScale) {
-    if(!pixmap)
+void ImageViewerV2::resizeEvent(QResizeEvent* event)
+{
+    QGraphicsView::resizeEvent(event);
+    mousePressPos = mapFromGlobal(cursor().pos());
+
+    if (parentWidget()->isVisible()) {
+        stopPosAnimation();
+        updateMinScale();
+
+        if (imageFitMode == FIT_FREE || imageFitMode == FIT_ORIGINAL) {
+            centerIfNecessary();
+            snapToEdges();
+        } else {
+            applyFitMode();
+        }
+
+        update();
+
+        if (scaleTimer->isActive())
+            scaleTimer->stop();
+        scaleTimer->start();
+
+        saveViewportPos();
+    }
+}
+
+void ImageViewerV2::showEvent(QShowEvent* event)
+{
+    QGraphicsView::showEvent(event);
+
+    // 延迟执行 FIT_ORIGINAL 计算，避免嵌套事件循环和潜在的性能/递归问题。
+    // 这和原来的 processEvents 目的一致：在控件显示后再重新布局/缩放。
+    if (imageFitMode == FIT_ORIGINAL) {
+        QTimer::singleShot(0, this, [this]() {
+            if (imageFitMode == FIT_ORIGINAL)
+                applyFitMode();
+        });
+    }
+}
+
+void ImageViewerV2::drawBackground(QPainter* painter, const QRectF& rect)
+{
+    QGraphicsView::drawBackground(painter, rect);
+
+    if (!isDisplaying() || !transparencyGrid || !pixmap->hasAlphaChannel())
         return;
-    newScale = qBound(minScale, newScale, 500.0f);
-    // fix scene position to integer values
-    auto tl = pixmapItem.sceneBoundingRect().topLeft().toPoint();
-    pixmapItem.setOffset(tl);
-    pixmapItem.setScale(newScale);
 
-    pixmapItem.setTransformationMode(selectTransformationMode());
-    swapToOriginalPixmap();
-    emit scaleChanged(newScale);
+    painter->drawTiledPixmap(pixmapItem.sceneBoundingRect(), checkboard);
 }
 
-ImageFitMode ImageViewerV2::fitMode() const {
+// ============================================================================
+// Query Methods
+// ============================================================================
+ImageFitMode ImageViewerV2::fitMode() const
+{
     return imageFitMode;
 }
 
-// rounds a point in scene coordinates so it stays on the same spot on viewport
-QPointF ImageViewerV2::sceneRoundPos(QPointF scenePoint) const {
+bool ImageViewerV2::scaledImageFits() const
+{
+    if (!pixmap)
+        return true;
+
+    QSize sz = scaledSizeR();
+    return (sz.width() <= viewport()->width() && sz.height() <= viewport()->height());
+}
+
+ScalingFilter ImageViewerV2::scalingFilter() const
+{
+    return mScalingFilter;
+}
+
+QWidget* ImageViewerV2::widget()
+{
+    return this;
+}
+
+bool ImageViewerV2::hasAnimation() const
+{
+    return (movie != nullptr);
+}
+
+QSize ImageViewerV2::scaledSizeR() const
+{
+    if (!pixmap)
+        return QSize(0, 0);
+
+    float s = currentScaleInternal();
+    return QSize(qRound(static_cast<float>(pixmap->width()) * s), qRound(static_cast<float>(pixmap->height()) * s));
+}
+
+QRect ImageViewerV2::scaledRectR() const
+{
+    const QRectF sceneRect = pixmapItem.sceneBoundingRect();
+    const QPoint topLeft = mapFromScene(sceneRect.topLeft());
+    const QPoint bottomRight = mapFromScene(sceneRect.bottomRight());
+
+    return QRect(topLeft, bottomRight);
+}
+
+QSize ImageViewerV2::sourceSize() const
+{
+    if (!pixmap)
+        return QSize(0, 0);
+    return pixmap->size();
+}
+
+QPointF ImageViewerV2::sceneRoundPos(QPointF scenePoint) const
+{
     return mapToScene(mapFromScene(scenePoint));
 }
 
-// rounds a rect in scene coordinates so it stays on the same spot on viewport
-// the result is what's actually drawn on screen (incl. size)
-QRectF ImageViewerV2::sceneRoundRect(QRectF sceneRect) const {
-    QRectF rounded = QRectF(sceneRoundPos(sceneRect.topLeft()), sceneRect.size());
+QRectF ImageViewerV2::sceneRoundRect(QRectF sceneRect) const
+{
     return QRectF(sceneRoundPos(sceneRect.topLeft()), sceneRect.size());
-}
-
-// size as it appears on screen (rounded)
-QSize ImageViewerV2::scaledSizeR() const {
-    if(!pixmap)
-        return QSize(0,0);
-    QRectF pixmapSceneRect = pixmapItem.mapRectToScene(pixmapItem.boundingRect());
-    return sceneRoundRect(pixmapSceneRect).size().toSize();
-}
-
-// in viewport coords (rounded up)
-QRect ImageViewerV2::scaledRectR() const {
-    QRectF pixmapSceneRect = pixmapItem.mapRectToScene(pixmapItem.boundingRect());
-    return QRect(mapFromScene(pixmapSceneRect.topLeft()),
-                 mapFromScene(pixmapSceneRect.bottomRight()));
-}
-
-float ImageViewerV2::currentScale() const {
-    return pixmapItem.scale();
-}
-
-QSize ImageViewerV2::sourceSize() const {
-    if(!pixmap)
-        return QSize(0,0);
-    return pixmap->size();
 }

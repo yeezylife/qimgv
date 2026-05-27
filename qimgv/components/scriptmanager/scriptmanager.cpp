@@ -8,8 +8,7 @@ ScriptManager::ScriptManager(QObject *parent)
 }
 
 ScriptManager::~ScriptManager() {
-    scriptManager->saveScripts();
-    delete scriptManager;
+    saveScripts();
 }
 
 ScriptManager *ScriptManager::getInstance() {
@@ -20,9 +19,10 @@ ScriptManager *ScriptManager::getInstance() {
     return scriptManager;
 }
 
-void ScriptManager::runScript(const QString &scriptName, std::shared_ptr<Image> img) {
-    if(scripts.contains(scriptName)) {
-        Script script = scripts.value(scriptName);
+void ScriptManager::runScript(const QString &scriptName, const std::shared_ptr<Image> &img) {
+    auto it = scripts.find(scriptName);
+    if(it != scripts.end()) {
+        const Script &script = it.value();
         if(script.command.isEmpty())
             return;
         QProcess exec(this);
@@ -54,24 +54,24 @@ void ScriptManager::runScript(const QString &scriptName, std::shared_ptr<Image> 
     }
 }
 
-QString ScriptManager::runCommand(QString cmd) {
+QString ScriptManager::runCommand(const QString& cmd) {
     QProcess exec;
-    QStringList cmdSplit = ScriptManager::splitCommandLine(cmd);
+    QStringList cmdSplit = splitCommandLine(cmd);
     exec.start(cmdSplit.takeAt(0), cmdSplit);
     exec.waitForFinished(2000);
     return exec.readAllStandardOutput();
 }
 
-void ScriptManager::runCommandDetached(QString cmd) {
-    QStringList cmdSplit = ScriptManager::splitCommandLine(cmd);
+void ScriptManager::runCommandDetached(const QString& cmd) {
+    QStringList cmdSplit = splitCommandLine(cmd);
     QProcess::startDetached(cmdSplit.takeAt(0), cmdSplit);
 }
 
 // TODO: what if filename contains one of the tags?
-void ScriptManager::processArguments(QStringList &cmd, std::shared_ptr<Image> img) {
+void ScriptManager::processArguments(QStringList &cmd, const std::shared_ptr<Image> &img) const {
     for (auto& i : cmd) {
         if(i.contains("%file%"))
-            i.replace("%file%", img.get()->filePath());
+            i.replace("%file%", img->filePath());
 #ifdef __WIN32
         // force "\" as a directory separator
         i.replace("/", "\\");
@@ -85,12 +85,9 @@ QStringList ScriptManager::splitCommandLine(const QString &cmdLine) {
     QStringList list;
     QString arg;
     bool escape = false;
-    enum { Idle, Arg, QuotedArg } state = Idle;
-    foreach (QChar const c, cmdLine) {
-        //if(!escape && c == '\\') {
-        //    escape = true;
-        //    continue;
-        //}
+    enum State : std::uint8_t { Idle, Arg, QuotedArg } state = Idle;
+    
+    for (QChar c : cmdLine) {
         switch (state) {
         case Idle:
             if(!escape && c == '"')
@@ -126,7 +123,7 @@ QStringList ScriptManager::splitCommandLine(const QString &cmdLine) {
 }
 
 
-bool ScriptManager::scriptExists(QString scriptName) {
+bool ScriptManager::scriptExists(const QString& scriptName) const {
     return scripts.contains(scriptName);
 }
 
@@ -139,26 +136,25 @@ void ScriptManager::saveScripts() {
 }
 
 // replaces if it already exists
-void ScriptManager::addScript(QString scriptName, Script script) {
+void ScriptManager::addScript(const QString& scriptName, const Script& script) {
     if(scripts.contains(scriptName)) {
         qDebug() << "[ScriptManager] Replacing script" << scriptName;
-        scripts.remove(scriptName);
     }
     scripts.insert(scriptName, script);
 }
 
-void ScriptManager::removeScript(QString scriptName) {
+void ScriptManager::removeScript(const QString& scriptName) {
     scripts.remove(scriptName);
 }
 
-const QMap<QString, Script> &ScriptManager::allScripts() {
-    return scriptManager->scripts;
+const QHash<QString, Script>& ScriptManager::allScripts() const {
+    return scripts;
 }
 
-QList<QString> ScriptManager::scriptNames() {
-    return scriptManager->scripts.keys();
+const QList<QString> ScriptManager::scriptNames() const {
+    return scripts.keys();
 }
 
-Script ScriptManager::getScript(QString scriptName) {
+Script ScriptManager::getScript(const QString& scriptName) const {
     return scripts.value(scriptName);
 }

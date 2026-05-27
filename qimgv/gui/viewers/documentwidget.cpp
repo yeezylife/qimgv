@@ -1,15 +1,8 @@
 #include "documentwidget.h"
+#include <utility>
 
-DocumentWidget::DocumentWidget(std::shared_ptr<ViewerWidget> viewWidget, std::shared_ptr<InfoBarProxy> infoBar, QWidget *parent)
-    : FloatingWidgetContainer(parent),
-      mainPanel(nullptr),
-      mPanelPinned(false),
-      mPanelEnabled(false),
-      mPanelFullscreenOnly(false),
-      avoidPanelFlag(false),
-      mIsFullscreen(false),
-      mInteractionEnabled(false),
-      mAllowPanelInit(false)
+DocumentWidget::DocumentWidget(ViewerWidget *viewWidget, InfoBarProxy *infoBar, QWidget *parent)
+    : FloatingWidgetContainer(parent)
 {
     layoutRoot = new QVBoxLayout();
     layoutRoot->setContentsMargins(0,0,0,0);
@@ -23,23 +16,23 @@ DocumentWidget::DocumentWidget(std::shared_ptr<ViewerWidget> viewWidget, std::sh
     setMouseTracking(true);
     mViewWidget = viewWidget;
     mViewWidget->setParent(this);
-    layout->addWidget(mViewWidget.get());
-    mViewWidget.get()->show();
+    layout->addWidget(mViewWidget);
+    mViewWidget->show();
     mInfoBar = infoBar;
     mInfoBar->setParent(this);
-    layoutRoot->addWidget(mInfoBar.get());
-    setFocusProxy(mViewWidget.get());
+    layoutRoot->addWidget(mInfoBar);
+    setFocusProxy(mViewWidget);
 
     setInteractionEnabled(true);
 
-    mainPanel.reset(new MainPanel(this));
-    connect(mainPanel.get(), &MainPanel::pinned, this, &DocumentWidget::setPanelPinned);
+    mainPanel = new MainPanel(this);
+    connect(mainPanel, &MainPanel::pinned, this, &DocumentWidget::setPanelPinned);
 
     connect(settings, &Settings::settingsChanged, this, &DocumentWidget::readSettings);
     readSettings();
 }
 
-std::shared_ptr<ViewerWidget> DocumentWidget::viewWidget() {
+ViewerWidget *DocumentWidget::viewWidget() {
     return mViewWidget;
 }
 
@@ -63,10 +56,10 @@ void DocumentWidget::setPanelPinned(bool mode) {
         return;
     if(!mode) { // unpin
         if(mPanelPinned)
-            layout->removeWidget(mainPanel.get());
+            layout->removeWidget(mainPanel);
         mainPanel->setLayoutManaged(false);
     } else {    // pin
-        layout->insertWidget(1, mainPanel.get());
+        layout->insertWidget(1, mainPanel);
         switch(settings->panelPosition()) {
             case PANEL_TOP:
                 layout->setDirection(QBoxLayout::BottomToTop); break;
@@ -87,10 +80,6 @@ bool DocumentWidget::panelPinned() {
     return mPanelPinned;
 }
 
-std::shared_ptr<ThumbnailStripProxy> DocumentWidget::thumbPanel() {
-    return mainPanel->getThumbnailStrip();
-}
-
 void DocumentWidget::hideFloatingPanel() {
     hideFloatingPanel(false);
 }
@@ -104,8 +93,6 @@ void DocumentWidget::setPanelEnabled(bool mode) {
     mPanelEnabled = mode;
     if(!mode)
         mainPanel->hide();
-    else
-        setupMainPanel();
 }
 
 bool DocumentWidget::panelEnabled() {
@@ -114,11 +101,6 @@ bool DocumentWidget::panelEnabled() {
 
 void DocumentWidget::allowPanelInit() {
     mAllowPanelInit = true;
-}
-
-void DocumentWidget::setupMainPanel() {
-    if(mPanelEnabled && mAllowPanelInit)
-        mainPanel->setupThumbnailStrip();
 }
 
 void DocumentWidget::setInteractionEnabled(bool mode) {
@@ -133,13 +115,13 @@ void DocumentWidget::mouseMoveEvent(QMouseEvent *event) {
         return;
     // ignore if we are doing something with the mouse (zoom / drag)
     if(event->buttons() != Qt::NoButton) {
-        if(mainPanel->triggerRect().contains(event->pos()))
+        if(mainPanel->triggerRect().contains(event->position().toPoint()))
             avoidPanelFlag = true;
         return;
     }
     // show on hover event
     if(mPanelEnabled && (mIsFullscreen|| !mPanelFullscreenOnly)) {
-        if(mainPanel->triggerRect().contains(event->pos()) && !avoidPanelFlag) {
+        if(mainPanel->triggerRect().contains(event->position().toPoint()) && !avoidPanelFlag) {
             mainPanel->show();
         }
     }
@@ -150,11 +132,11 @@ void DocumentWidget::mouseMoveEvent(QMouseEvent *event) {
         // it still fcks up Fitts law as the buttons are not receiving hover on screen border
 
         // alright this also only works when in root window. sad.
-        if(!mainPanel->triggerRect().adjusted(-8,-8,8,8).contains(event->pos())) {
+        if(!mainPanel->triggerRect().adjusted(-8,-8,8,8).contains(event->position().toPoint())) {
             mainPanel->hideAnimated();
         }
     }
-    if(!mainPanel->triggerRect().contains(event->pos()))
+    if(!mainPanel->triggerRect().contains(event->position().toPoint()))
         avoidPanelFlag = false;
 }
 

@@ -1,24 +1,51 @@
 #include "scalerrunnable.h"
+#include "utils/imagelib.h"
+#include "settings.h"
+#include <utility>
 
-#include <QElapsedTimer>
-
-ScalerRunnable::ScalerRunnable() {
+ScalerRunnable::ScalerRunnable(const ScalerRequest& request)
+    : m_request(request)
+{
 }
 
-void ScalerRunnable::setRequest(ScalerRequest r) {
-    req = r;
-}
+void ScalerRunnable::run()
+{
+    // 1️⃣ 开始信号（不能 move）
+    emit started(m_request);
 
-void ScalerRunnable::run() {
-    emit started(req);
-    //QElapsedTimer t;
-    //t.start();
-    QImage *scaled = nullptr;
-    if(req.filter == 0 || (req.size.width() > req.image->width() && !settings->smoothUpscaling())) {
-        scaled = ImageLib::scaled(req.image->getImage(), req.size, QI_FILTER_NEAREST);
-    } else {
-        scaled = ImageLib::scaled(req.image->getImage(), req.size, req.filter);
+    const auto& imageContainer = m_request.imageRef();
+    if (!imageContainer)
+    {
+        emit finished(QSharedPointer<QImage>(), m_request);
+        return;
     }
-    //qDebug() << ">> " << req.size << ": " << t.elapsed();
-    emit finished(scaled, req);
+
+    auto imgPtr = imageContainer->getImage();
+    if (!imgPtr || imgPtr->isNull())
+    {
+        emit finished(QSharedPointer<QImage>(), m_request);
+        return;
+    }
+
+    // 2️⃣ 缩放
+    const QImage& sourceImage = *imgPtr;
+    ScalingFilter effectiveFilter = m_request.filter();
+    const QSize& targetSize = m_request.sizeRef();
+
+    bool useNearest = (effectiveFilter == QI_FILTER_NEAREST) ||
+                      ((targetSize.width()  > sourceImage.width() ||
+                        targetSize.height() > sourceImage.height()) &&
+                       !settings->smoothUpscaling());
+
+    ScalingFilter filterToUse = useNearest ? QI_FILTER_NEAREST : effectiveFilter;
+
+    QImage scaled = ImageLib::scaled(sourceImage,
+                                     targetSize,
+                                     filterToUse);
+
+    // 3️⃣ 🚀 关键优化：直接转为 shared pointer（零额外拷贝）
+    auto sharedImage = QSharedPointer<QImage>::create(std::move(scaled));
+
+    // m_request 生命周期结束 → move
+    emit finished(std::move(sharedImage), std::move(m_request));
 }

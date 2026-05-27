@@ -1,27 +1,39 @@
 #ifndef WINDOWSWATCHER_P_H
 #define WINDOWSWATCHER_P_H
 
-#include "../windows/windowswatcher.h"
+#include "windowswatcher.h"
 #include "../directorywatcher_p.h"
-
-#include <QObject>
 #include <windows.h>
+#include <QString>
 #include <QDebug>
 
-QString lastError();
+class ScopedHandle;
+class WindowsWorker;
 
-class WindowsWatcherPrivate : public DirectoryWatcherPrivate {
+// 优化：使用 QStringLiteral 和 asprintf 减少临时 QString 对象的构造开销
+static inline QString lastError()
+{
+    char buffer[1024];
+    DWORD lastError = GetLastError(); // 保存原始错误码
+    DWORD res = FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM, nullptr, lastError, LANG_SYSTEM_DEFAULT, buffer, sizeof(buffer), nullptr);
+    if (res == 0) {
+        return QString::number(lastError); // 使用保存的错误码
+    }
+    return QString::asprintf("%s::%d: %s", __FILE__, __LINE__, buffer);
+}
+
+class WindowsWatcherPrivate : public DirectoryWatcherPrivate
+{
     Q_OBJECT
+    Q_DECLARE_PUBLIC(WindowsWatcher)
+
 public:
-    explicit WindowsWatcherPrivate(WindowsWatcher* qq = 0);
-    HANDLE requestDirectoryHandle(const QString& path);
-    QString oldFileName;
+    explicit WindowsWatcherPrivate(WindowsWatcher* qq);
+    ScopedHandle requestDirectoryHandle(const QString& path);
 
 public slots:
-    void dispatchNotify(PFILE_NOTIFY_INFORMATION notify);
+    void dispatchNotify(const QString& fileName, DWORD action);
 
-private:
-    Q_DECLARE_PUBLIC(WindowsWatcher)
 };
 
 #endif // WINDOWSWATCHER_P_H

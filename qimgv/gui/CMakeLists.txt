@@ -21,8 +21,6 @@ target_sources(qimgv PRIVATE
     customwidgets/sidepanelwidget.cpp
     customwidgets/slidepanel.cpp
     customwidgets/spinboxinputfix.cpp
-    customwidgets/thumbnailview.cpp
-    customwidgets/thumbnailwidget.cpp
     customwidgets/videoslider.cpp
     customwidgets/pushbuttonfocusind.cpp
     customwidgets/styledcombobox.cpp
@@ -58,8 +56,6 @@ target_sources(qimgv PRIVATE
 
     panels/croppanel/croppanel.cpp
     panels/mainpanel/mainpanel.cpp
-    panels/mainpanel/thumbnailstrip.cpp
-    panels/mainpanel/thumbnailstripproxy.cpp
     panels/sidepanel/sidepanel.cpp
 
     panels/infobar/infobar.cpp
@@ -70,15 +66,6 @@ target_sources(qimgv PRIVATE
     viewers/videoplayer.cpp
     viewers/videoplayerinitproxy.cpp
     viewers/viewerwidget.cpp
-
-    folderview/foldergridview.cpp
-    folderview/folderview.cpp
-    folderview/folderviewproxy.cpp
-    folderview/filesystemmodelcustom.cpp
-    folderview/treeviewcustom.cpp
-    folderview/bookmarkswidget.cpp
-    folderview/bookmarksitem.cpp
-    folderview/fvoptionspopup.cpp
 )
 
 # UI Files
@@ -106,7 +93,4 @@ target_sources(qimgv PRIVATE
     panels/sidepanel/sidepanel.ui
 
     panels/infobar/infobar.ui
-
-    folderview/folderview.ui
-    folderview/fvoptionspopup.ui
 )

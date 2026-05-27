@@ -4,20 +4,24 @@
 FileReplaceDialog::FileReplaceDialog(QWidget *parent) : QDialog(parent), ui(new Ui::FileReplaceDialog) {
     ui->setupUi(this);
     multi = false;
-    connect(ui->yesButton, &QPushButton::clicked, this, &FileReplaceDialog::onYesClicked);
-    connect(ui->noButton, &QPushButton::clicked, this, &FileReplaceDialog::onNoClicked);
-    connect(ui->cancelButton, &QPushButton::clicked, this, &FileReplaceDialog::onCancelClicked);
+    initializeDialog();
 }
 
 FileReplaceDialog::~FileReplaceDialog() {
     delete ui;
 }
+//------------------------------------------------------------------------------
+void FileReplaceDialog::initializeDialog() {
+    connect(ui->yesButton, &QPushButton::clicked, this, &FileReplaceDialog::onYesClicked);
+    connect(ui->noButton, &QPushButton::clicked, this, &FileReplaceDialog::onNoClicked);
+    connect(ui->cancelButton, &QPushButton::clicked, this, &FileReplaceDialog::onCancelClicked);
+}
 
-void FileReplaceDialog::setSource(QString src) {
+void FileReplaceDialog::setSource(const QString& src) {
     ui->srcLabel->setText(src);
 }
 
-void FileReplaceDialog::setDestination(QString dst) {
+void FileReplaceDialog::setDestination(const QString& dst) {
     ui->dstLabel->setText(dst);
 }
 

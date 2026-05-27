@@ -24,20 +24,23 @@ class FloatingMessage : public OverlayWidget {
 public:
     FloatingMessage(FloatingWidgetContainer *parent);
     ~FloatingMessage();
-    void showMessage(QString text, FloatingMessageIcon icon, int fadeDuration);
-    void showMessage(QString text, FloatingWidgetPosition position, FloatingMessageIcon icon, int duration);
+    void showMessage(const QString &text, FloatingMessageIcon icon, int fadeDuration);
+    void showMessage(const QString &text, FloatingWidgetPosition position, FloatingMessageIcon icon, int duration);
 
 public slots:
     void show();
-    void setText(QString text);
+    void setText(const QString &text);
 
 private:
     QTimer visibilityTimer;
     int hideDelay;
     FloatingWidgetPosition preferredPosition;
     Ui::FloatingMessage *ui;
-    void doShowMessage(QString text, FloatingMessageIcon icon, int duration);
+    void doShowMessage(const QString &text, FloatingMessageIcon icon, int duration);
     void setIcon(FloatingMessageIcon icon);
+
+    QString currentText;
+    FloatingMessageIcon currentIcon;
 
 protected:
     void mousePressEvent(QMouseEvent *event);

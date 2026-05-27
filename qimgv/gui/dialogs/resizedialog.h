@@ -21,7 +21,7 @@ class ResizeDialog : public QDialog
 {
     Q_OBJECT
 public:
-    explicit ResizeDialog(QSize initialSize, QWidget *parent = nullptr);
+    explicit ResizeDialog(QSize originalSize, QWidget *parent = nullptr);
     ~ResizeDialog();
     QSize newSize();
 
@@ -34,9 +34,11 @@ protected:
 private:
     Ui::ResizeDialog *ui;
     QSize originalSize, targetSize, desktopSize;
+    
+    void initializeDialog();
+    void setupConnections();
     void updateToTargetValues();
-    int lastEdited; // 0 - width, 1 - height
-    void resetResCheckBox();
+    void resetResCheckBox();   // 重置分辨率下拉框
 
 private slots:
     void widthChanged(int);
@@ -48,7 +50,6 @@ private slots:
     void reset();
     void fitDesktop();
     void fillDesktop();
-    void onAspectRatioCheckbox();
     void onPercentageRadioButton();
     void onAbsoluteSizeRadioButton();
 signals:

@@ -16,6 +16,7 @@
 #include <QFontMetrics>
 #include <QVersionNumber>
 #include <QThread>
+#include <memory>
 #include "utils/script.h"
 #include "themestore.h"
 
@@ -74,26 +75,10 @@ enum ImageScrolling {
     SCROLL_BY_TRACKPAD_AND_WHEEL
 };
 
-enum ViewMode {
-    MODE_DOCUMENT,
-    MODE_FOLDERVIEW
-};
-
 enum FolderEndAction {
     FOLDER_END_NO_ACTION,
     FOLDER_END_LOOP,
     FOLDER_END_GOTO_ADJACENT
-};
-
-enum FolderViewMode {
-    FV_SIMPLE,
-    FV_EXTENDED,
-    FV_EXT_FOLDERS
-};
-
-enum ThumbPanelStyle {
-    TH_PANEL_SIMPLE,
-    TH_PANEL_EXTENDED
 };
 
 class Settings : public QObject
@@ -120,9 +105,8 @@ public:
     void setPlayVideoSounds(bool mode);
     void setVolume(int vol);
     int volume();
-    QString thumbnailCacheDir();
     QString mpvBinary();
-    void setMpvBinary(QString path);
+    void setMpvBinary(const QString &path);
     PanelPosition panelPosition();
     void setPanelPosition(PanelPosition);
     bool loopSlideshow();
@@ -133,19 +117,13 @@ public:
     void setPanelEnabled(bool mode);
     int lastDisplay();
     void setLastDisplay(int display);
-    bool squareThumbnails();
-    void setSquareThumbnails(bool mode);
     bool transparencyGrid();
     void setTransparencyGrid(bool mode);
     bool enableSmoothScroll();
     void setEnableSmoothScroll(bool mode);
-    bool useThumbnailCache();
-    void setUseThumbnailCache(bool mode);
     QStringList savedPaths();
-    void setSavedPaths(QStringList paths);
+    void setSavedPaths(const QStringList &paths);
     QString tmpDir();
-    int thumbnailerThreadCount();
-    void setThumbnailerThreadCount(int count);
     bool smoothUpscaling();
     void setSmoothUpscaling(bool mode);
     void setExpandImage(bool mode);
@@ -157,7 +135,7 @@ public:
     bool panelFullscreenOnly();
     void setPanelFullscreenOnly(bool mode);
     QVersionNumber lastVersion();
-    void setLastVersion(QVersionNumber &ver);
+    void setLastVersion(const QVersionNumber &ver);
     void setShowChangelogs(bool mode);
     bool showChangelogs();
     qreal backgroundOpacity();
@@ -166,10 +144,8 @@ public:
     void setBlurBackground(bool mode);
     void setSortingMode(SortingMode mode);
     SortingMode sortingMode();    
-    void readScripts(QMap<QString, Script> &scripts);
-    void saveScripts(const QMap<QString, Script> &scripts);
-    int folderViewIconSize();
-    void setFolderViewIconSize(int value);
+    void readScripts(QHash<QString, Script> &scripts);
+    void saveScripts(const QHash<QString, Script> &scripts);
 
     bool firstRun();
     void setFirstRun(bool mode);
@@ -209,7 +185,7 @@ public:
     void setPlacesPanel(bool mode);
 
     QStringList bookmarks();
-    void setBookmarks(QStringList paths);
+    void setBookmarks(const QStringList &paths);
     bool placesPanelBookmarksExpanded();
     void setPlacesPanelBookmarksExpanded(bool mode);
     bool placesPanelTreeExpanded();
@@ -223,9 +199,6 @@ public:
 
     int placesPanelWidth();
     void setPlacesPanelWidth(int width);
-
-    ViewMode defaultViewMode();
-    void setDefaultViewMode(ViewMode mode);
 
     FolderEndAction folderEndAction();
     void setFolderEndAction(FolderEndAction mode);
@@ -249,9 +222,6 @@ public:
     bool confirmTrash();
     void setConfirmTrash(bool mode);
 
-    FolderViewMode folderViewMode();
-    void setFolderViewMode(FolderViewMode mode);
-
     const QMultiMap<QByteArray, QByteArray> videoFormats() const;
 
     bool printLandscape();
@@ -263,11 +233,7 @@ public:
     bool printFitToPage();
     void setPrintFitToPage(bool mode);
     QString lastPrinter();
-    void setLastPrinter(QString name);
-    bool unloadThumbs();
-    void setUnloadThumbs(bool mode);
-    ThumbPanelStyle thumbPanelStyle();
-    void setThumbPanelStyle(ThumbPanelStyle mode);
+    void setLastPrinter(const QString &name);
 
     bool jxlAnimation();
     void setJxlAnimation(bool mode);
@@ -285,11 +251,11 @@ public:
     bool panelCenterSelection();
     void setPanelCenterSelection(bool mode);
     QString language();
-    void setLanguage(QString lang);
+    void setLanguage(const QString &lang);
 
     QString defaultZoomLevels();
     QString zoomLevels();
-    void setZoomLevels(QString levels);
+    void setZoomLevels(const QString &levels);
     bool useFixedZoomLevels();
     void setUseFixedZoomLevels(bool mode);
     bool unlockMinZoom();
@@ -307,15 +273,78 @@ public:
     float mouseScrollingSpeed();
     void setMouseScrollingSpeed(float value);
 
-    bool showHiddenFiles();
-    void setShowHiddenFiles(bool mode);
-
 private:
     explicit Settings(QObject *parent = nullptr);
-    QSettings *settingsConf, *stateConf, *themeConf;
-    QDir *mTmpDir, *mThumbCacheDir, *mConfDir;
+    std::unique_ptr<QSettings> settingsConf;
+    std::unique_ptr<QSettings> stateConf;
+    std::unique_ptr<QSettings> themeConf;
+    std::unique_ptr<QDir> mTmpDir;
+    std::unique_ptr<QDir> mConfDir;
     ColorScheme mColorScheme;
     QMultiMap<QByteArray, QByteArray> mVideoFormatsMap; // [mimetype, format]
+    
+    // 缓存支持的格式，避免重复计算
+    mutable QList<QByteArray> mCachedSupportedFormats;
+    mutable QStringList mCachedSupportedMimeTypes;
+    mutable bool mFormatsCacheValid;
+    mutable bool mMimeTypesCacheValid;
+    
+    // 缓存格式过滤器和正则表达式，避免重复构建
+    mutable QString mCachedFormatsFilter;
+    mutable bool mFormatsFilterCacheValid;
+    mutable QString mCachedFormatsRegex;
+    mutable bool mFormatsRegexCacheValid;
+    
+    // 缓存loadStylesheet()结果
+    mutable QString mCachedStylesheet;
+    mutable bool mStylesheetCacheValid;
+    
+    // 缓存浮点设置值
+    mutable float mCachedZoomStep;
+    mutable bool mZoomStepCacheValid;
+    mutable float mCachedMouseScrollingSpeed;
+    mutable bool mMouseScrollingSpeedCacheValid;
+    
+    // 缓存枚举设置值
+    mutable ScalingFilter mCachedScalingFilter;
+    mutable bool mScalingFilterCacheValid;
+    mutable QRect mCachedWindowGeometry;
+    mutable bool mWindowGeometryCacheValid;
+    mutable ImageFitMode mCachedImageFitMode;
+    mutable bool mImageFitModeCacheValid;
+    
+    // 缓存整数设置值
+    mutable int mCachedPanelPreviewsSize;
+    mutable bool mPanelPreviewsSizeCacheValid;
+    mutable int mCachedJPEGSaveQuality;
+    mutable bool mJPEGSaveQualityCacheValid;
+    
+    // 缓存字符串列表
+    mutable QStringList mCachedSavedPaths;
+    mutable bool mSavedPathsCacheValid;
+    mutable QStringList mCachedBookmarks;
+    mutable bool mBookmarksCacheValid;
+    
+    // 缓存快捷键和脚本
+    mutable QMap<QString, QString> mCachedShortcuts;
+    mutable bool mShortcutsCacheValid;
+    mutable QHash<QString, Script> mCachedScripts;
+    mutable bool mScriptsCacheValid;
+    mutable PanelPosition mCachedPanelPosition;
+    mutable bool mPanelPositionCacheValid;
+    mutable SortingMode mCachedSortingMode;
+    mutable bool mSortingModeCacheValid;
+    mutable ZoomIndicatorMode mCachedZoomIndicatorMode;
+    mutable bool mZoomIndicatorModeCacheValid;
+    mutable DefaultCropAction mCachedDefaultCropAction;
+    mutable bool mDefaultCropActionCacheValid;
+    mutable ImageFocusPoint mCachedFocusPointIn1to1Mode;
+    mutable bool mFocusPointIn1to1ModeCacheValid;
+    mutable ImageScrolling mCachedImageScrolling;
+    mutable bool mImageScrollingCacheValid;
+    mutable FolderEndAction mCachedFolderEndAction;
+    mutable bool mFolderEndActionCacheValid;
+    
     void loadTheme();
     void saveTheme();
     void createColorVariants();

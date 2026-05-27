@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDialog>
+#include <QHash>
 #include <QFileDialog>
 #include <QColorDialog>
 #include <QThreadPool>
@@ -35,6 +36,12 @@ public slots:
     int exec();
 
 private:
+    void initializeLanguageMap();
+    void setupColorSchemeConnections();
+    void setupRadioGroups();
+    void setupSidebar();
+    void adjustSizeToContents();
+    
     void readColorScheme();
     void setColorScheme(ColorScheme colors);
     void saveColorScheme();
@@ -46,12 +53,14 @@ private:
     void saveShortcuts();
     void addShortcutToTable(const QString &action, const QString &shortcut);
     void addScriptToList(const QString &name);
-
-    void setupSidebar();
     void removeShortcutAt(int row);
-    void adjustSizeToContents();
+
     QMap<QString, QString> langs; // <"en_US", "English">
     QButtonGroup fitModeGrp, folderEndGrp, zoomIndGrp;
+    
+    // O(1) lookup caches for shortcuts and scripts
+    QHash<QString, int> shortcutToRowMap; // shortcut string -> table row
+    QHash<QString, int> scriptToRowMap;   // script name -> list row
 
 private slots:
     void saveSettings();
@@ -60,7 +69,7 @@ private slots:
     void addScript();
     void editScript();
     void editScript(QListWidgetItem *item);
-    void editScript(QString name);
+    void editScript(const QString &name);
     void removeScript();
 
     void addShortcut();
@@ -70,14 +79,12 @@ private slots:
     void resetShortcuts();
     void selectMpvPath();
     void onBgOpacitySliderChanged(int value);
-    void onThumbnailerThreadsSliderChanged(int value);
     void onExpandLimitSliderChanged(int value);
     void onZoomStepSliderChanged(int value);
     void onJPEGQualitySliderChanged(int value);
     void resetToDesktopTheme();    
     void onAutoResizeLimitSliderChanged(int value);
     void onMouseScrollingSpeedSliderChanged(int value);
-
     void resetZoomLevels();
 signals:
     void settingsChanged();

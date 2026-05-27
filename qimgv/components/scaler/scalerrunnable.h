@@ -2,25 +2,28 @@
 
 #include <QObject>
 #include <QRunnable>
-#include <QThread>
-#include <QDebug>
-#include "components/cache/cache.h"
+#include <QImage>
+#include <QSharedPointer>
 #include "scalerrequest.h"
-#include "utils/imagelib.h"
-#include "settings.h"
 
 class ScalerRunnable : public QObject, public QRunnable
 {
     Q_OBJECT
 public:
-    explicit ScalerRunnable();
-    void setRequest(ScalerRequest r);
-    void run();
+    explicit ScalerRunnable(const ScalerRequest& request);
+
+    // 保持兼容
+    void setRequest(const ScalerRequest& request) { m_request = request; }
+
+    void run() override;
+
 signals:
-    void started(ScalerRequest);
-    void finished(QImage*, ScalerRequest);
+    // ✅ 仍然值传递（小对象，没问题）
+    void started(ScalerRequest req);
+
+    // ✅ 改为 QSharedPointer，彻底避免深拷贝
+    void finished(QSharedPointer<QImage> scaled, ScalerRequest req);
 
 private:
-    ScalerRequest req;
-    const float CMPL_FALLBACK_THRESHOLD = 70.0; // equivalent of ~ 5000x3500 @ 32bpp
+    ScalerRequest m_request;
 };

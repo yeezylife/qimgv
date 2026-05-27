@@ -11,7 +11,6 @@
 #include "appversion.h"
 #include "settings.h"
 #include "components/directorymodel.h"
-#include "components/directorypresenter.h"
 #include "components/scriptmanager/scriptmanager.h"
 #include "gui/mainwindow.h"
 #include "utils/randomizer.h"
@@ -27,6 +26,9 @@ struct State {
     QString currentFilePath = "";
     QString directoryPath = "";
     std::shared_ptr<Image> currentImg;
+    bool slideshowActive = false;
+    bool shuffle = false;
+    bool isEdited = false;
 };
 
 enum MimeDataTarget {
@@ -40,9 +42,12 @@ public:
     Core();
     void showGui();
 
+signals:
+    void firstImageReady();
+
 public slots:
     void updateInfoString();
-    bool loadPath(QString);
+    bool loadPath(const QString& path);
 
 private:
     QElapsedTimer t;
@@ -56,31 +61,31 @@ private:
     void onFirstRun();
 
     // ui stuff
-    MW *mw;
+    std::unique_ptr<MW> mw;
 
     State state;
-    bool loopSlideshow, slideshow, shuffle;
+    bool loopSlideshow, shuffle, slideshow;
     FolderEndAction folderEndAction;
 
     // components
     std::shared_ptr<DirectoryModel> model;
 
-    DirectoryPresenter thumbPanelPresenter, folderViewPresenter;
+    QString lastClipboardSaveFormat = "jxl";
 
     void rotateByDegrees(int degrees);
     void reset();
-    bool setDirectory(QString path);
+    bool setDirectory(const QString& path);
 
-    QDrag *mDrag;
-    QMimeData *getMimeDataForImage(std::shared_ptr<Image> img, MimeDataTarget target);
+    QMimeData *getMimeDataForImage(const std::shared_ptr<Image>& img, MimeDataTarget target);
     QTranslator *translator = nullptr;
 
     Randomizer randomizer;
     void syncRandomizer();
+    
 
-    void attachModel(DirectoryModel *_model);
+    void attachModel(std::unique_ptr<DirectoryModel> _model);
     QString selectedPath();
-    void guiSetImage(std::shared_ptr<Image> img);
+    void guiSetImage(const std::shared_ptr<Image>& img);
     QTimer slideshowTimer;
 
     void startSlideshowTimer();
@@ -93,11 +98,41 @@ private:
     std::shared_ptr<ImageStatic> getEditableImage(const QString &filePath);
     QList<QString> currentSelection();
 
-    template<typename... Args>
-    void edit_template(bool save, QString actionName, const std::function<QImage*(std::shared_ptr<const QImage>, Args...)>& func, Args&&... as);
+    template<typename Func, typename... Args>
+    void edit_template(bool save, const QString& action, Func editFunc, Args&&... as) {
+        if(model->isEmpty())
+            return;
+        if(save && !mw->showConfirmation(action, tr("Perform action \"") + action + "\"? \n\n" + tr("Changes will be saved immediately.")))
+            return;
 
-    void doInteractiveCopy(QString path, QString destDirectory, DialogResult &overwriteAllFiles);
-    void doInteractiveMove(QString path, QString destDirectory, DialogResult &overwriteAllFiles);
+        // 优化：预先提取选中路径，避免循环内重复调用
+        const auto paths = currentSelection();
+        for(const auto& path : paths) {
+            auto img = getEditableImage(path);
+            if(!img)
+                continue;
+
+            QImage result = editFunc(*img->getImage(), as...);
+            
+            // 优化：返回值安全移动，消除一次QImage拷贝
+            img->setEditedImage(std::make_unique<QImage>(std::move(result)));
+            
+            model->updateImage(path, std::static_pointer_cast<Image>(img));
+            if(save) {
+                saveFile(path);
+                if(state.currentFilePath != path)
+                    model->unload(path);
+            }
+        }
+        if(state.hasActiveImage) {
+            auto img = model->getImage(state.currentFilePath);
+            state.isEdited = img->isEdited();
+        }
+        updateInfoString();
+    }
+
+    void doInteractiveCopy(const QString& path, const QString& destDirectory, DialogResult &overwriteFiles);
+    void doInteractiveMove(const QString& path, const QString& destDirectory, DialogResult &overwriteFiles);
 
 private slots:
     void readSettings();
@@ -106,26 +141,26 @@ private slots:
     void nextImageSlideshow();
     void jumpToFirst();
     void jumpToLast();
-    void onModelItemReady(std::shared_ptr<Image>, const QString&);
-    void onModelItemUpdated(QString fileName);
+    void onModelItemReady(const std::shared_ptr<Image>& img, const QString& path);
+    void onModelItemUpdated(const QString& fileName);
     void onModelSortingChanged(SortingMode mode);
     void onLoadFailed(const QString &path);
     void rotateLeft();
     void rotateRight();
     void close();
-    void scalingRequest(QSize, ScalingFilter);
-    void onScalingFinished(QPixmap* scaled, ScalerRequest req);
-    void copyCurrentFile(QString destDirectory);
-    void moveCurrentFile(QString destDirectory);
-    void copyPathsTo(QList<QString> paths, QString destDirectory);
-    void interactiveCopy(QList<QString> paths, QString destDirectory);
-    void interactiveMove(QList<QString> paths, QString destDirectory);
-    void movePathsTo(QList<QString> paths, QString destDirectory);
-    FileOpResult removeFile(QString fileName, bool trash);
-    void onFileRemoved(QString filePath, int index);
-    void onFileRenamed(QString fromPath, int indexFrom, QString toPath, int indexTo);
-    void onFileAdded(QString filePath);
-    void onFileModified(QString filePath);
+    void scalingRequest(QSize size, ScalingFilter filter);
+    void onScalingFinished(const QPixmap& scaled, const ScalerRequest& req);
+    void copyCurrentFile(const QString& destDirectory);
+    void moveCurrentFile(const QString& destDirectory);
+    void copyPathsTo(const QList<QString>& paths, const QString& destDirectory);
+    void interactiveCopy(const QList<QString>& paths, const QString& destDirectory);
+    void interactiveMove(const QList<QString>& paths, const QString& destDirectory);
+    void movePathsTo(const QList<QString>& paths, const QString& destDirectory);
+    FileOpResult removeFile(const QString& fileName, bool trash);
+    void onFileRemoved(const QString& filePath, int index);
+    void onFileRenamed(const QString& fromPath, int indexFrom, const QString& toPath, int indexTo);
+    void onFileAdded(const QString& filePath);
+    void onFileModified(const QString& filePath);
     void showResizeDialog();
     void resize(QSize size);
     void flipH();
@@ -137,38 +172,33 @@ private slots:
     void toggleFullscreenInfoBar();
     void requestSavePath();
     void saveCurrentFile();
-    void saveCurrentFileAs(QString);
-    void runScript(const QString&);
+    void saveCurrentFileAs(const QString& destPath);
+    void runScript(const QString& scriptName);
     void setWallpaper();
     void removePermanent();
     void moveToTrash();
     void reloadImage();
-    void reloadImage(QString fileName);
+    void reloadImage(const QString& fileName);
     void copyFileClipboard();
     void copyPathClipboard();
     void openFromClipboard();
-    void renameCurrentSelection(QString newName);
+    void renameCurrentSelection(const QString& newName);
     void sortBy(SortingMode mode);
     void sortByName();
     void sortByTime();
     void sortBySize();
     void showRenameDialog();
     void onDraggedOut();
-    void onDraggedOut(QList<QString> paths);
     void onDropIn(const QMimeData *mimeData, QObject* source);
     void toggleShuffle();
     void onModelLoaded();
     void outputError(const FileOpResult &error) const;
     void showOpenDialog();
     void showInDirectory();
-    void onDirectoryViewFileActivated(QString filePath);
     bool loadFileIndex(int index, bool async, bool preload);
     void enableDocumentView();
-    void enableFolderView();
-    void toggleFolderView();
     void toggleSlideshow();
     void onPlaybackFinished();
-    void setFoldersDisplay(bool mode);
     void loadParentDir();
     void nextDirectory();
     void prevDirectory(bool selectLast);

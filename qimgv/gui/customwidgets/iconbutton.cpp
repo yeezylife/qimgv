@@ -1,10 +1,7 @@
 #include "iconbutton.h"
 
 IconButton::IconButton(QWidget *parent)
-    : IconWidget(parent),
-      mCheckable(false),
-      mChecked(false),
-      mPressed(false)
+    : IconWidget(parent)
 {
 }
 
@@ -30,7 +27,7 @@ void IconButton::setChecked(bool mode) {
 void IconButton::mousePressEvent(QMouseEvent *event) {
     Q_UNUSED(event)
     if(mCheckable) {
-        setChecked(!this->property("checked").toBool());
+        setChecked(!property("checked").toBool());
         emit toggled(mChecked);
     } else {
         mPressed = true;
@@ -43,7 +40,7 @@ void IconButton::mousePressEvent(QMouseEvent *event) {
 void IconButton::mouseReleaseEvent(QMouseEvent *event) {
     Q_UNUSED(event)
     mPressed = false;
-    if(rect().contains(event->pos()) && !mCheckable) {
+    if(rect().contains(event->position().toPoint()) && !mCheckable) {
         emit clicked();
     }
     if(!mChecked) {
@@ -56,7 +53,7 @@ void IconButton::mouseReleaseEvent(QMouseEvent *event) {
 void IconButton::mouseMoveEvent(QMouseEvent *event) {
     if(mChecked || !mPressed)
         return;
-    if(rect().contains(event->pos())) {
+    if(rect().contains(event->position().toPoint())) {
         if(!property("pressed").toBool()) {
             setProperty("pressed", true);
             style()->unpolish(this);

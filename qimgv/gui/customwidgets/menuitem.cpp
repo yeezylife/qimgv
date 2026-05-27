@@ -3,11 +3,12 @@
 MenuItem::MenuItem(QWidget *parent)
     : QWidget(parent)
 {
-    mLayout.setContentsMargins(6,0,8,0);
-    mLayout.setSpacing(2);
+    mLayout = new QHBoxLayout();
+    mLayout->setContentsMargins(6,0,8,0);
+    mLayout->setSpacing(2);
 
     setAccessibleName("MenuItem");
-    this->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+    setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
     mTextLabel.setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     mShortcutLabel.setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     mIconWidget.setMinimumSize(26, 26); // 5px padding from stylesheet
@@ -19,37 +20,39 @@ MenuItem::MenuItem(QWidget *parent)
     mIconWidget.setAccessibleName("MenuItemIcon");
     mTextLabel.setAccessibleName("MenuItemText");
     mShortcutLabel.setAccessibleName("MenuItemShortcutLabel");
-    mLayout.addWidget(&mIconWidget);
-    mLayout.addWidget(&mTextLabel);
-    mLayout.addSpacerItem(spacer);
-    mLayout.addWidget(&mShortcutLabel);
-    mLayout.setStretch(1,1);
+    mLayout->addWidget(&mIconWidget);
+    mLayout->addWidget(&mTextLabel);
+    mLayout->addSpacerItem(spacer);
+    mLayout->addWidget(&mShortcutLabel);
+    mLayout->setStretch(1,1);
 
-    setLayout(&mLayout);
+    setLayout(mLayout);
 }
 
 MenuItem::~MenuItem() {
-    delete spacer;
 }
 
-void MenuItem::setText(QString text) {
-    this->mTextLabel.setText(text);
+void MenuItem::setText(const QString &text) {
+    mTextLabel.setText(text);
 }
 
 QString MenuItem::text() {
     return mTextLabel.text();
 }
 
-void MenuItem::setShortcutText(QString text) {
-    this->mShortcutLabel.setText(text);
-    this->adjustSize();
+// 修复：改为 const QString &
+void MenuItem::setShortcutText(const QString &text) {
+    mShortcutLabel.setText(text);
+    adjustSize();
 }
 
 QString MenuItem::shortcut() {
     return mShortcutLabel.text();
 }
 
-void MenuItem::setIconPath(QString path) {
+// 修复：既然 IconButton::setIconPath 接收的是 const &
+// 我们这里也统一使用 const &，不再使用 std::move
+void MenuItem::setIconPath(const QString &path) {
     mIconWidget.setIconPath(path);
 }
 

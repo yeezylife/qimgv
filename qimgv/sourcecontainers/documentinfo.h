@@ -1,35 +1,36 @@
 #pragma once
 
 #include <QString>
+#include <QHash>
 #include <QSize>
 #include <QUrl>
 #include <QMimeDatabase>
 #include <QDebug>
 #include <QFileInfo>
 #include <QDateTime>
+#include <QImageReader>
+#include <QFile>
+#include <QDataStream>
 #include <cmath>
 #include <cstring>
+#include <array>
+
 #include "utils/stuff.h"
 #include "settings.h"
-
-#ifdef USE_EXIV2
-
-#include <exiv2/exiv2.hpp>
-#include <iostream>
-#include <iomanip>
-#include <cassert>
-
-#endif
-
-#include <QImageReader>
 
 enum DocumentType { NONE, STATIC, ANIMATED, VIDEO };
 
 class DocumentInfo {
 public:
-    DocumentInfo(QString path);
-    ~DocumentInfo();
-    
+    explicit DocumentInfo(const QString &path);
+
+    ~DocumentInfo() = default;
+
+    DocumentInfo(const DocumentInfo &) = delete;
+    DocumentInfo& operator=(const DocumentInfo &) = delete;
+    DocumentInfo(DocumentInfo &&) noexcept = default;
+    DocumentInfo& operator=(DocumentInfo &&) noexcept = default;
+
     QString directoryPath() const;
     QString filePath() const;
     QString fileName() const;
@@ -37,31 +38,44 @@ public:
     qint64 fileSize() const;
     DocumentType type() const;
     QMimeType mimeType() const;
-
-    // file extension (guessed from mime-type)
     QString format() const;
     int exifOrientation() const;
-
     QDateTime lastModified() const;
+
     void refresh();
-    void loadExifTags();
-    QMap<QString, QString> getExifTags();
+
+    void loadExifTags() const;
+    const QHash<QString, QString>& getExifTags() const;
+
+    bool isValid() const { return mDocumentType != NONE; }
 
 private:
     QFileInfo fileInfo;
-    DocumentType mDocumentType;
-    int mOrientation;
-    QString mFormat;
-    bool exifLoaded;
 
-    // guesses file type from its contents
-    // and sets extension
+    DocumentType mDocumentType = NONE;
+    int mOrientation = 0;
+    QString mFormat;
+    QMimeType mMimeType;
+
+    mutable bool exifLoaded = false;
+    mutable QHash<QString, QString> exifTags;
+
+    // ✅ 仅保留安全缓存（不会占文件句柄）
+    mutable QByteArray mHeaderCache;
+    mutable bool mHeaderLoaded = false;
+
+    static const QHash<QString, QString>& getKeyMapping();
+
     void detectFormat();
     void loadExifOrientation();
+
     bool detectAPNG();
     bool detectAnimatedWebP();
     bool detectAnimatedJxl();
     bool detectAnimatedAvif();
-    QMap<QString, QString> exifTags;
-    QMimeType mMimeType;
+
+    int transformationToExifOrientation(QImageIOHandler::Transformations transformation) const;
+    QString formatMetadataValue(const QString &key, const QVariant &value) const;
+
+    const QByteArray& headerData(qint64 size = 128) const;
 };

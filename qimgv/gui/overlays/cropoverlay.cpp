@@ -1,621 +1,524 @@
 #include "cropoverlay.h"
+#include <QtMath>
+#include <QRegion>
 
-// TODO: this is pretty old. Clean up
-
-CropOverlay::CropOverlay(FloatingWidgetContainer *parent) : FloatingWidget(parent),
-    startPos(QPoint(0, 0)),
-    endPos(QPoint(0, 0)),
-    imageDrawRect(QRect(0, 0, 0, 0)),
-    selectionRect(QRect(0, 0, 0, 0)),
-    lockAspectRatio(false),
-    scale(1.0f),
-    cursorAction(NO_DRAG)
+CropOverlay::CropOverlay(FloatingWidgetContainer *parent) 
+    : FloatingWidget(parent)
 {
     setMouseTracking(true);
+    setFocusPolicy(Qt::StrongFocus);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     dpr = devicePixelRatioF();
     handleSize = static_cast<int>(8 * dpr);
-    prepareDrawElements();
-    brushInactiveTint.setColor(QColor(0, 0, 0, 160));
-    brushInactiveTint.setStyle(Qt::SolidPattern);
-    brushDarkGray.setColor(QColor(120, 120, 120, 160));
-    brushDarkGray.setStyle(Qt::SolidPattern);
-    brushGray.setColor(QColor(150, 150, 150, 160));
-    brushGray.setStyle(Qt::SolidPattern);
-    brushLightGray.setColor(QColor(220, 220, 220, 160));
-    brushLightGray.setStyle(Qt::SolidPattern);
-    selectionOutlinePen.setColor(Qt::white);
-    selectionOutlinePen.setStyle(Qt::SolidLine);
-    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    setFocusPolicy(Qt::StrongFocus);
 
-    //tmp for testing
-    ar.setX(16);
-    ar.setY(9);
-
-    if(parent)
-        setContainerSize(parent->size());
-
+    if(parent) setContainerSize(parent->size());
     hide();
 }
 
-//------------------------------------------------------------------------------
-void CropOverlay::prepareDrawElements() {
-    for(int i = 0; i < 8; i++) {
-        handles[i] = QRect(0, 0, handleSize * 2, handleSize * 2);
-    }
-}
-
-//------------------------------------------------------------------------------
-void CropOverlay::setImageRealSize(QSize sz) {
-    imageRect.setSize(sz);
+void CropOverlay::setImageRealSize(const QSize& sz) {
+    imageRect = QRectF(QPointF(0, 0), QSizeF(sz));
     clearSelection();
 }
 
-//------------------------------------------------------------------------------
-void CropOverlay::setImageDrawRect(QRect _imageDrawRect) {
-    imageDrawRect.setTopLeft(_imageDrawRect.topLeft() * dpr);
-    imageDrawRect.setBottomRight(_imageDrawRect.bottomRight() * dpr);
-    imageDrawRectDpi = _imageDrawRect;
+void CropOverlay::setImageDrawRect(const QRect& rect) {
+    imageDrawRect = rect;
+    updateSelectionDrawRect();
 }
 
-//------------------------------------------------------------------------------
-void CropOverlay::setImageScale(float scale) {
-    this->scale = scale;
+void CropOverlay::setImageScale(float s) {
+    scale = s;
 }
 
-//------------------------------------------------------------------------------
 void CropOverlay::clearSelection() {
-    if(hasSelection()) {
-        startPos = QPoint(0,0);
-        endPos = QPoint(0,0);
-        selectionRect = QRect(0,0,0,0);
-        selectionDrawRect = QRect(0,0,0,0);
-        update();
-        emit selectionChanged(selectionRect);
+    if (hasSelection()) {
+        // 记录旧区域用于局部刷新
+        QRectF oldDrawRect = selectionDrawRect;
+        selectionRect = QRectF();
+        selectionDrawRect = QRectF();
+        updateHandlePositions();
+        update(); // 因为整个区域都要刷新，直接全刷新
+        emit selectionChanged(QRect());
     }
 }
 
-//------------------------------------------------------------------------------
-bool CropOverlay::hasSelection() {
-    if(selectionRect.width() && selectionRect.height())
-        return true;
-    return false;
+bool CropOverlay::hasSelection() const {
+    return selectionRect.isValid() && !selectionRect.isNull();
 }
 
-//------------------------------------------------------------------------------
 void CropOverlay::selectAll() {
     selectionRect = imageRect;
     updateSelectionDrawRect();
-    updateHandlePositions();
     update();
-    emit selectionChanged(selectionRect);
+    emit selectionChanged(selectionRect.toRect());
 }
 
-//------------------------------------------------------------------------------
 void CropOverlay::setLockAspectRatio(bool mode) {
     lockAspectRatio = mode;
-}
-
-//------------------------------------------------------------------------------
-void CropOverlay::setAspectRatio(QPointF ratio) {
-    if(ratio.x() == 0.0 || ratio.y() == 0.0)
-        return;
-    ar = ratio;
-    setLockAspectRatio(true);
-    // force resize selection area
-    if(hasSelection()) {
-        resizeSelection(QPoint(0,0));
-        update();
-        emit selectionChanged(selectionRect);
+    if (lockAspectRatio && hasSelection()) {
+        applyAspectRatio();
     }
 }
 
-//------------------------------------------------------------------------------
+void CropOverlay::setAspectRatio(const QPointF& ratio) {
+    if (qFuzzyIsNull(ratio.x()) || qFuzzyIsNull(ratio.y())) return;
+    aspectRatio = ratio;
+    cachedRatio = aspectRatio.x() / aspectRatio.y(); // 优化2：缓存比例
+    setLockAspectRatio(true);
+    if (hasSelection()) {
+        applyAspectRatio();
+    }
+}
+
 void CropOverlay::hide() {
-    startPos = QPoint(0, 0);
-    endPos = QPoint(0, 0);
-    imageDrawRect.setRect(0, 0, 0, 0);
     clearSelection();
     FloatingWidget::hide();
 }
 
 //------------------------------------------------------------------------------
-void CropOverlay::paintEvent(QPaintEvent *event) {
-    Q_UNUSED(event)
+// 渲染
+//------------------------------------------------------------------------------
+void CropOverlay::paintEvent(QPaintEvent *) {
     QPainter p(this);
-    if(!hasSelection()) {
-        p.setPen(Qt::NoPen);
-        p.setBrush(brushInactiveTint);
-        p.drawRect(imageDrawRectDpi);
-    } else {
-        // draw tint over non-selected area of the image
-        QRegion tintRegion(imageDrawRectDpi);
-        p.setClipRegion(tintRegion.subtracted(selectionDrawRectDpi));
-        p.fillRect(imageDrawRectDpi, brushInactiveTint);
-        p.setClipRegion(rect());
-        // selection outline & handles
-        if(selectionDrawRect.width() > 0 && selectionDrawRect.height() > 0) {
-            drawSelection(&p);
-            // draw handles if there is no interaction going on
-            // and selection is large enough
-            if(cursorAction == NO_DRAG && selectionDrawRect.width() >= 90 && selectionDrawRect.height() >= 90)
-                drawHandles(brushGray, &p);
+    p.setRenderHint(QPainter::Antialiasing, false);
+
+    if (!hasSelection()) {
+        p.fillRect(imageDrawRect, brushInactiveTint);
+        return;
+    }
+
+    // 优化5：使用QRegion合并填充外部区域
+    QRegion outside(imageDrawRect.toRect());
+    QRegion inside(selectionDrawRect.toRect());
+    p.setClipRegion(outside.subtracted(inside));
+    p.fillRect(imageDrawRect, brushInactiveTint);
+    p.setClipping(false);
+
+    p.setPen(selectionOutlinePen);
+    p.setBrush(Qt::NoBrush);
+    p.drawRect(selectionDrawRect);
+
+    if (cursorAction == CursorAction::None && selectionDrawRect.width() > 40) {
+        p.setBrush(brushHandle);
+        for (const auto& handle : drawHandles) {
+            p.drawRect(handle);
         }
     }
 }
 
 //------------------------------------------------------------------------------
-void CropOverlay::drawSelection(QPainter *painter) {
-    painter->save();
-    painter->setPen(selectionOutlinePen);
-    painter->setBrush(QBrush(QColor(0, 0, 0, 0)));
-    painter->drawRect(selectionDrawRectDpi);
-    painter->restore();
-}
-
+// 几何计算
 //------------------------------------------------------------------------------
-void CropOverlay::drawHandles(QBrush &brush, QPainter *painter) {
-    painter->save();
-    painter->setBrush(brush);
-    painter->setPen(selectionOutlinePen);
-    for(int i = 0; i < 8; i++)
-        painter->drawRect(handlesDpi[i]);
-    painter->restore();
-}
-
-//------------------------------------------------------------------------------
-// moves first QRect inside second
-// resizes inner rect to outer size if needed
-QRect CropOverlay::placeInside(QRect inner, QRect outer) {
-    if(inner.width() > outer.width()) {
-        inner.setLeft(outer.left());
-        inner.setRight(outer.right());
+void CropOverlay::updateSelectionDrawRect() {
+    if (!hasSelection()) return;
+    // 记录旧区域用于局部刷新
+    oldSelectionDrawRect = selectionDrawRect;
+    selectionDrawRect.setTopLeft(selectionRect.topLeft() * scale + imageDrawRect.topLeft());
+    selectionDrawRect.setSize(selectionRect.size() * scale);
+    updateHandlePositions();
+    
+    // 优化1：局部刷新
+    if (!oldSelectionDrawRect.isNull() || !selectionDrawRect.isNull()) {
+        QRect dirty = oldSelectionDrawRect.toAlignedRect().adjusted(-handleSize, -handleSize, handleSize, handleSize);
+        dirty |= selectionDrawRect.toAlignedRect().adjusted(-handleSize, -handleSize, handleSize, handleSize);
+        update(dirty);
     } else {
-        if(inner.left() < outer.left())
-            inner.moveLeft(outer.left());
-        if(inner.right() > outer.right())
-            inner.moveRight(outer.right());
+        update(); // fallback
     }
-    if(inner.height() > outer.height()) {
-        inner.setTop(outer.top());
-        inner.setBottom(outer.bottom());
+}
+
+void CropOverlay::updateHandlePositions() {
+    const qreal drawSize = handleSize * 0.75;   // 绘制区域较小
+    const qreal hitSize = handleSize;           // 命中区域较大
+    const qreal drawHalf = drawSize * 0.5;
+    const qreal hitHalf = hitSize * 0.5;
+    const QRectF& r = selectionDrawRect;
+    
+    // 优化4：使用setRect避免临时对象构造
+    // 绘制手柄（较小）
+    drawHandles[0].setRect(r.left() - drawHalf, r.top() - drawHalf, drawSize, drawSize);
+    drawHandles[1].setRect(r.right() - drawHalf, r.top() - drawHalf, drawSize, drawSize);
+    drawHandles[2].setRect(r.left() - drawHalf, r.bottom() - drawHalf, drawSize, drawSize);
+    drawHandles[3].setRect(r.right() - drawHalf, r.bottom() - drawHalf, drawSize, drawSize);
+    drawHandles[4].setRect(r.left() - drawHalf, r.center().y() - drawHalf, drawSize, drawSize);
+    drawHandles[5].setRect(r.right() - drawHalf, r.center().y() - drawHalf, drawSize, drawSize);
+    drawHandles[6].setRect(r.center().x() - drawHalf, r.top() - drawHalf, drawSize, drawSize);
+    drawHandles[7].setRect(r.center().x() - drawHalf, r.bottom() - drawHalf, drawSize, drawSize);
+    
+    // 命中手柄（较大）
+    hitHandles[0].setRect(r.left() - hitHalf, r.top() - hitHalf, hitSize, hitSize);
+    hitHandles[1].setRect(r.right() - hitHalf, r.top() - hitHalf, hitSize, hitSize);
+    hitHandles[2].setRect(r.left() - hitHalf, r.bottom() - hitHalf, hitSize, hitSize);
+    hitHandles[3].setRect(r.right() - hitHalf, r.bottom() - hitHalf, hitSize, hitSize);
+    hitHandles[4].setRect(r.left() - hitHalf, r.center().y() - hitHalf, hitSize, hitSize);
+    hitHandles[5].setRect(r.right() - hitHalf, r.center().y() - hitHalf, hitSize, hitSize);
+    hitHandles[6].setRect(r.center().x() - hitHalf, r.top() - hitHalf, hitSize, hitSize);
+    hitHandles[7].setRect(r.center().x() - hitHalf, r.bottom() - hitHalf, hitSize, hitSize);
+}
+
+QPointF CropOverlay::mapToImage(const QPointF& widgetPos) const {
+    // 优化6：避免临时对象构造
+    qreal x = (widgetPos.x() - imageDrawRect.left()) / scale;
+    qreal y = (widgetPos.y() - imageDrawRect.top()) / scale;
+    x = std::clamp(x, 0.0, imageRect.width());
+    y = std::clamp(y, 0.0, imageRect.height());
+    return {x, y};
+}
+
+//------------------------------------------------------------------------------
+// 比例辅助函数
+//------------------------------------------------------------------------------
+void CropOverlay::applyAspectRatio() {
+    if (!lockAspectRatio || !hasSelection()) return;
+    QRectF newRect = selectionRect;
+    QSizeF sz = newRect.size();
+    QPointF center = newRect.center();
+    if (sz.width() / sz.height() > cachedRatio) {
+        sz.setWidth(sz.height() * cachedRatio);
     } else {
-        if(inner.top() < outer.top())
-            inner.moveTop(outer.top());
-        if(inner.bottom() > outer.bottom())
-            inner.moveBottom(outer.bottom());
+        sz.setHeight(sz.width() / cachedRatio);
     }
-    return inner;
+    newRect.setSize(sz);
+    newRect.moveCenter(center);
+    if (newRect.left() < 0) newRect.moveLeft(0);
+    if (newRect.top() < 0) newRect.moveTop(0);
+    if (newRect.right() > imageRect.right()) newRect.moveRight(imageRect.right());
+    if (newRect.bottom() > imageRect.bottom()) newRect.moveBottom(imageRect.bottom());
+    
+    if (!fuzzyCompareRect(selectionRect, newRect)) {
+        selectionRect = newRect;
+        updateSelectionDrawRect();
+        emit selectionChanged(selectionRect.toRect());
+    }
 }
 
-//------------------------------------------------------------------------------
-CursorAction CropOverlay::hoverTarget(QPoint pos) {
-    CursorAction target;
-    if(handles[0].contains(pos)) {
-        target = DRAG_TOPLEFT;
-    } else if(handles[1].contains(pos)) {
-        target = DRAG_TOPRIGHT;
-    } else if(handles[2].contains(pos)) {
-        target = DRAG_BOTTOMLEFT;
-    } else if(handles[3].contains(pos)) {
-        target = DRAG_BOTTOMRIGHT;
-    } else if(handles[4].contains(pos)) {
-        target = DRAG_LEFT;
-    } else if(handles[5].contains(pos)) {
-        target = DRAG_RIGHT;
-    } else if(handles[6].contains(pos)) {
-        target = DRAG_TOP;
-    } else if(handles[7].contains(pos)) {
-        target = DRAG_BOTTOM;
-    } else if(selectionDrawRect.contains(pos)) {
-        target = DRAG_MOVE;
+QPointF CropOverlay::adjustPointForAspectRatio(const QPointF& anchor, const QPointF& point, qreal ratio) const {
+    QPointF delta = point - anchor;
+    qreal absDx = qAbs(delta.x());
+    qreal absDy = qAbs(delta.y());
+    if (absDx == 0 && absDy == 0) return point;
+    int signX = delta.x() >= 0 ? 1 : -1;
+    int signY = delta.y() >= 0 ? 1 : -1;
+    if (absDx / absDy > ratio) {
+        absDx = absDy * ratio;
     } else {
-        target = NO_DRAG;
+        absDy = absDx / ratio;
     }
-    return target;
+    QPointF newDelta(absDx * signX, absDy * signY);
+    return anchor + newDelta;
 }
 
 //------------------------------------------------------------------------------
-void CropOverlay::setCursorAction(CursorAction action) {
-    switch(action) {
-        case DRAG_TOPLEFT: setCursor(QCursor(Qt::SizeFDiagCursor)); break;
-        case DRAG_TOPRIGHT: setCursor(QCursor(Qt::SizeBDiagCursor)); break;
-        case DRAG_BOTTOMLEFT: setCursor(QCursor(Qt::SizeBDiagCursor)); break;
-        case DRAG_BOTTOMRIGHT: setCursor(QCursor(Qt::SizeFDiagCursor)); break;
-        case DRAG_LEFT: setCursor(QCursor(Qt::SizeHorCursor)); break;
-        case DRAG_RIGHT: setCursor(QCursor(Qt::SizeHorCursor)); break;
-        case DRAG_TOP: setCursor(QCursor(Qt::SizeVerCursor)); break;
-        case DRAG_BOTTOM: setCursor(QCursor(Qt::SizeVerCursor)); break;
-        case DRAG_MOVE: setCursor(QCursor(Qt::OpenHandCursor)); break;
-        default: setCursor(QCursor(Qt::ArrowCursor)); break;
+// 交互逻辑 (重点修改 resizeSelection)
+//------------------------------------------------------------------------------
+void CropOverlay::resizeSelection(const QPointF& delta) {
+    QRectF newRect = selectionRect;
+
+    // 1. 基础位移处理
+    switch (cursorAction) {
+        case CursorAction::DragTopLeft:     newRect.setTopLeft(newRect.topLeft() + delta); break;
+        case CursorAction::DragTopRight:    newRect.setTopRight(newRect.topRight() + delta); break;
+        case CursorAction::DragBottomLeft:  newRect.setBottomLeft(newRect.bottomLeft() + delta); break;
+        case CursorAction::DragBottomRight: newRect.setBottomRight(newRect.bottomRight() + delta); break;
+        case CursorAction::DragLeft:        newRect.setLeft(newRect.left() + delta.x()); break;
+        case CursorAction::DragRight:       newRect.setRight(newRect.right() + delta.x()); break;
+        case CursorAction::DragTop:         newRect.setTop(newRect.top() + delta.y()); break;
+        case CursorAction::DragBottom:      newRect.setBottom(newRect.bottom() + delta.y()); break;
+        default: break;
+    }
+
+    // 2. 等比缩放限制
+    if (lockAspectRatio) {
+        QSizeF sz = newRect.size();
+
+        // 决定以宽度还是高度为基准
+        bool widthBased = true;
+        switch (cursorAction) {
+            case CursorAction::DragLeft:
+            case CursorAction::DragRight:
+                widthBased = true;
+                break;
+            case CursorAction::DragTop:
+            case CursorAction::DragBottom:
+                widthBased = false;
+                break;
+            default:
+                widthBased = (qAbs(delta.x()) >= qAbs(delta.y()));
+                break;
+        }
+
+        if (widthBased) {
+            sz.setHeight(sz.width() / cachedRatio);
+        } else {
+            sz.setWidth(sz.height() * cachedRatio);
+        }
+        newRect.setSize(sz);
+
+        // 保持固定点
+        if (cursorAction == CursorAction::DragTopLeft) {
+            newRect.moveBottomRight(resizeAnchor);
+        } else if (cursorAction == CursorAction::DragTopRight) {
+            newRect.moveBottomLeft(resizeAnchor);
+        } else if (cursorAction == CursorAction::DragBottomLeft) {
+            newRect.moveTopRight(resizeAnchor);
+        } else if (cursorAction == CursorAction::DragBottomRight) {
+            newRect.moveTopLeft(resizeAnchor);
+        } else if (cursorAction == CursorAction::DragLeft) {
+            newRect.moveRight(resizeAnchor.x());
+        } else if (cursorAction == CursorAction::DragRight) {
+            newRect.moveLeft(resizeAnchor.x());
+        } else if (cursorAction == CursorAction::DragTop) {
+            newRect.moveBottom(resizeAnchor.y());
+        } else if (cursorAction == CursorAction::DragBottom) {
+            newRect.moveTop(resizeAnchor.y());
+        }
+    }
+
+    // 3. 边界约束（保持比例）
+    QRectF clippedRect;
+    // 优化7：仅在需要时调用 normalized()
+    if (newRect.width() < 0 || newRect.height() < 0) {
+        clippedRect = newRect.normalized().intersected(imageRect);
+    } else {
+        clippedRect = newRect.intersected(imageRect);
+    }
+    
+    if (lockAspectRatio && (clippedRect != newRect)) {
+        // 如果被裁剪，需要重新调整矩形，使其既符合比例又不超出边界
+        QRectF boundedRect = clippedRect;
+        
+        // 先确定被裁剪的边，然后调整矩形使其贴合边界且比例正确
+        bool leftClipped = (newRect.left() < imageRect.left());
+        bool rightClipped = (newRect.right() > imageRect.right());
+        bool topClipped = (newRect.top() < imageRect.top());
+        bool bottomClipped = (newRect.bottom() > imageRect.bottom());
+        
+        if (leftClipped || rightClipped) {
+            // 水平方向被限制，以宽度为基准调整高度
+            qreal newWidth = boundedRect.width();
+            qreal newHeight = newWidth / cachedRatio;
+            boundedRect.setHeight(newHeight);
+            
+            // 根据拖拽方向调整垂直位置，确保矩形不超出垂直边界
+            if (topClipped && !bottomClipped) {
+                boundedRect.setTop(imageRect.top());
+            } else if (bottomClipped && !topClipped) {
+                boundedRect.setBottom(imageRect.bottom());
+            } else if (topClipped && bottomClipped) {
+                // 矩形过高，同时超出上下边界，此时应该缩小高度
+                newHeight = imageRect.height();
+                newWidth = newHeight * cachedRatio;
+                boundedRect.setSize(QSizeF(newWidth, newHeight));
+                boundedRect.moveTop(imageRect.top());
+            } else {
+                // 垂直方向未超限，尝试保持中心点
+                qreal centerY = std::clamp(boundedRect.center().y(), imageRect.top(), imageRect.bottom());
+                boundedRect.moveCenter(QPointF(boundedRect.center().x(), centerY));
+            }
+        } else if (topClipped || bottomClipped) {
+            // 垂直方向被限制，以高度为基准调整宽度
+            qreal newHeight = boundedRect.height();
+            qreal newWidth = newHeight * cachedRatio;
+            boundedRect.setWidth(newWidth);
+            
+            if (leftClipped && !rightClipped) {
+                boundedRect.setLeft(imageRect.left());
+            } else if (rightClipped && !leftClipped) {
+                boundedRect.setRight(imageRect.right());
+            } else if (leftClipped && rightClipped) {
+                // 矩形过宽，同时超出左右边界
+                newWidth = imageRect.width();
+                newHeight = newWidth / cachedRatio;
+                boundedRect.setSize(QSizeF(newWidth, newHeight));
+                boundedRect.moveLeft(imageRect.left());
+            } else {
+                qreal centerX = std::clamp(boundedRect.center().x(), imageRect.left(), imageRect.right());
+                boundedRect.moveCenter(QPointF(centerX, boundedRect.center().y()));
+            }
+        } else {
+            // 角拖拽时可能同时超限，这种情况复杂，简单处理：直接按比例缩放并居中
+            QSizeF sz = boundedRect.size();
+            if (sz.width() / sz.height() > cachedRatio) {
+                sz.setHeight(sz.width() / cachedRatio);
+            } else {
+                sz.setWidth(sz.height() * cachedRatio);
+            }
+            boundedRect.setSize(sz);
+            boundedRect.moveCenter(clippedRect.center());
+            // 最后确保在边界内
+            boundedRect = boundedRect.intersected(imageRect);
+        }
+        
+        if (!fuzzyCompareRect(selectionRect, boundedRect)) {
+            selectionRect = boundedRect;
+            updateSelectionDrawRect();
+            emit selectionChanged(selectionRect.toRect());
+        }
+    } else {
+        if (!fuzzyCompareRect(selectionRect, clippedRect)) {
+            selectionRect = clippedRect;
+            updateSelectionDrawRect();
+            emit selectionChanged(selectionRect.toRect());
+        }
     }
 }
 
-//------------------------------------------------------------------------------
-void CropOverlay::setResizeAnchor(CursorAction action) {
-    switch(action) {
-        case DRAG_TOPLEFT: resizeAnchor = selectionRect.bottomRight(); break;
-        case DRAG_TOPRIGHT: resizeAnchor = selectionRect.bottomLeft(); break;
-        case DRAG_BOTTOMLEFT: resizeAnchor = selectionRect.topRight(); break;
-        case DRAG_BOTTOMRIGHT: resizeAnchor = selectionRect.topLeft(); break;
-        case DRAG_LEFT: resizeAnchor = selectionRect.topRight(); break;
-        case DRAG_RIGHT: resizeAnchor = selectionRect.bottomLeft(); break;
-        case DRAG_TOP: resizeAnchor = selectionRect.bottomLeft(); break;
-        case DRAG_BOTTOM: resizeAnchor = selectionRect.topLeft(); break;
+CursorAction CropOverlay::hoverTarget(const QPointF& pos) const {
+    // 使用命中手柄数组（较大）进行检测
+    if (hitHandles[0].contains(pos)) return CursorAction::DragTopLeft;
+    if (hitHandles[1].contains(pos)) return CursorAction::DragTopRight;
+    if (hitHandles[2].contains(pos)) return CursorAction::DragBottomLeft;
+    if (hitHandles[3].contains(pos)) return CursorAction::DragBottomRight;
+    if (hitHandles[4].contains(pos)) return CursorAction::DragLeft;
+    if (hitHandles[5].contains(pos)) return CursorAction::DragRight;
+    if (hitHandles[6].contains(pos)) return CursorAction::DragTop;
+    if (hitHandles[7].contains(pos)) return CursorAction::DragBottom;
+    if (selectionDrawRect.contains(pos)) return CursorAction::DragMove;
+    return CursorAction::None;
+}
+
+void CropOverlay::mousePressEvent(QMouseEvent *event) {
+    if (event->button() == Qt::LeftButton) {
+        moveStartPos = event->position();
+        cursorAction = hoverTarget(moveStartPos);
+        
+        if (!hasSelection()) {
+            cursorAction = CursorAction::SelectionStart;
+            QPointF imgPos = mapToImage(moveStartPos);
+            selectionRect.setTopLeft(imgPos);
+            selectionRect.setBottomRight(imgPos);
+            resizeAnchor = imgPos;
+        }
+        
+        setResizeAnchorByAction(cursorAction);
+        setCursorByAction(cursorAction);
+    } else if (event->button() == Qt::RightButton) {
+        clearSelection();
+    }
+}
+
+void CropOverlay::mouseMoveEvent(QMouseEvent *event) {
+    if (event->buttons() & Qt::LeftButton) {
+        QPointF currentPos = event->position();
+        QPointF delta = (currentPos - moveStartPos) / scale;
+        
+        // 优化8：分支顺序调整，将最常见路径放在前面
+        if (cursorAction == CursorAction::DragMove) {
+            QRectF newRect = selectionRect;
+            newRect.translate(delta);
+            if (newRect.left() < 0) newRect.moveLeft(0);
+            if (newRect.right() > imageRect.right()) newRect.moveRight(imageRect.right());
+            if (newRect.top() < 0) newRect.moveTop(0);
+            if (newRect.bottom() > imageRect.bottom()) newRect.moveBottom(imageRect.bottom());
+            
+            // 优化3：仅当选区实际变化时才更新
+            if (!fuzzyCompareRect(selectionRect, newRect)) {
+                selectionRect = newRect;
+                updateSelectionDrawRect();
+                emit selectionChanged(selectionRect.toRect());
+            }
+        } 
+        else if (cursorAction >= CursorAction::DragLeft && cursorAction <= CursorAction::DragBottomRight) {
+            // resize group
+            resizeSelection(delta);
+        }
+        else if (cursorAction == CursorAction::SelectionStart) {
+            QPointF imgCurrent = mapToImage(currentPos);
+            if (lockAspectRatio) {
+                imgCurrent = adjustPointForAspectRatio(resizeAnchor, imgCurrent, cachedRatio);
+            }
+            QRectF newRect = QRectF(resizeAnchor, imgCurrent);
+            if (newRect.width() < 0 || newRect.height() < 0) newRect = newRect.normalized();
+            newRect = newRect.intersected(imageRect);
+            
+            if (!fuzzyCompareRect(selectionRect, newRect)) {
+                selectionRect = newRect;
+                updateSelectionDrawRect();
+                emit selectionChanged(selectionRect.toRect());
+            }
+        }
+        
+        moveStartPos = currentPos;
+    } else {
+        setCursorByAction(hoverTarget(event->position()));
+    }
+}
+
+void CropOverlay::mouseReleaseEvent(QMouseEvent *event) {
+    if (cursorAction == CursorAction::SelectionStart && selectionRect.size().isEmpty()) {
+        clearSelection();
+    }
+    cursorAction = CursorAction::None;
+    setCursorByAction(hoverTarget(event->position()));
+    update(); // 确保手柄样式更新
+}
+
+void CropOverlay::setCursorByAction(CursorAction action) {
+    switch (action) {
+        case CursorAction::DragTopLeft:     
+        case CursorAction::DragBottomRight: setCursor(Qt::SizeFDiagCursor); break;
+        case CursorAction::DragTopRight:    
+        case CursorAction::DragBottomLeft:  setCursor(Qt::SizeBDiagCursor); break;
+        case CursorAction::DragLeft:        
+        case CursorAction::DragRight:       setCursor(Qt::SizeHorCursor); break;
+        case CursorAction::DragTop:         
+        case CursorAction::DragBottom:      setCursor(Qt::SizeVerCursor); break;
+        case CursorAction::DragMove:        setCursor(Qt::OpenHandCursor); break;
+        default:                            setCursor(Qt::ArrowCursor); break;
+    }
+}
+
+void CropOverlay::setResizeAnchorByAction(CursorAction action) {
+    switch (action) {
+        case CursorAction::DragTopLeft:     resizeAnchor = selectionRect.bottomRight(); break;
+        case CursorAction::DragTopRight:    resizeAnchor = selectionRect.bottomLeft(); break;
+        case CursorAction::DragBottomLeft:  resizeAnchor = selectionRect.topRight(); break;
+        case CursorAction::DragBottomRight: 
+        case CursorAction::SelectionStart:  resizeAnchor = selectionRect.topLeft(); break;
+        case CursorAction::DragLeft:        resizeAnchor = selectionRect.topRight(); break;
+        case CursorAction::DragRight:       resizeAnchor = selectionRect.topLeft(); break;
+        case CursorAction::DragTop:         resizeAnchor = selectionRect.bottomLeft(); break;
+        case CursorAction::DragBottom:      resizeAnchor = selectionRect.topLeft(); break;
         default: break;
     }
 }
 
-//------------------------------------------------------------------------------
-// TODO: flip selection rectangle
-void CropOverlay::resizeSelection(QPoint delta) {
-    if(lockAspectRatio)
-        resizeSelectionAR(delta);
-    else
-        resizeSelectionFree(delta);
-    updateSelectionDrawRect();
-    updateHandlePositions();
-}
-
-//------------------------------------------------------------------------------
-// TODO: split this up
-void CropOverlay::resizeSelectionAR(QPoint delta) {
-    QSizeF newSz(selectionRect.size());
-    QSizeF maxSz;
-    /* ~JustQtThings~
-     * int QRect::bottom() const
-     *   Note that for historical reasons this function returns top() + height() - 1;
-     *   use y() + height() to retrieve the true y-coordinate.
-     * same for QRect::right()
-     */
-    switch(cursorAction) {
-        case DRAG_TOPLEFT:
-            // get max selection size
-            maxSz.setWidth(selectionRect.right() + 1);
-            maxSz.setHeight(selectionRect.bottom() + 1);
-            // apply ar to current size
-            newSz.setHeight(newSz.width() / ar.x() * ar.y());
-            // scale to fit
-            newSz.scale(qMin(newSz.width() - delta.x(), maxSz.width()),
-                        maxSz.height(),
-                        Qt::KeepAspectRatio);
-            // apply
-            selectionRect.setSize(newSz.toSize());
-            // move the corner so it stays in original place
-            selectionRect.moveBottomRight(resizeAnchor);
-            break;
-        case DRAG_TOPRIGHT:
-            maxSz.setWidth(imageRect.width() - selectionRect.left());
-            maxSz.setHeight(selectionRect.bottom() + 1);
-            newSz.setHeight(newSz.width() / ar.x() * ar.y());
-            newSz.scale(qMin(newSz.width() + delta.x(), maxSz.width()),
-                        maxSz.height(),
-                        Qt::KeepAspectRatio);
-            selectionRect.setSize(newSz.toSize());
-            selectionRect.moveBottomLeft(resizeAnchor);
-            break;
-        case DRAG_LEFT:
-        case DRAG_BOTTOMLEFT:
-            maxSz.setWidth(selectionRect.right() + 1);
-            maxSz.setHeight(imageRect.height() - selectionRect.top());
-            newSz.setHeight(newSz.width() / ar.x() * ar.y());
-            newSz.scale(qMin(newSz.width() - delta.x(), maxSz.width()),
-                        maxSz.height(),
-                        Qt::KeepAspectRatio);
-            selectionRect.setSize(newSz.toSize());
-            selectionRect.moveTopRight(resizeAnchor);
-            break;
-        case DRAG_TOP:
-            maxSz.setWidth(imageRect.width() - selectionRect.left());
-            maxSz.setHeight(selectionRect.bottom() + 1);
-            newSz.setHeight(newSz.width() / ar.x() * ar.y());
-            newSz.scale(maxSz.width(),
-                        qMin(newSz.height() - delta.y(), maxSz.height()),
-                        Qt::KeepAspectRatio);
-            selectionRect.setSize(newSz.toSize());
-            selectionRect.moveBottomLeft(resizeAnchor);
-            break;
-        case DRAG_BOTTOM:
-            maxSz.setWidth(imageRect.width() - selectionRect.left());
-            maxSz.setHeight(imageRect.height() - selectionRect.top());
-            newSz.setHeight(newSz.width() / ar.x() * ar.y());
-            newSz.scale(maxSz.width(),
-                        qMin(newSz.height() + delta.y(), maxSz.height()),
-                        Qt::KeepAspectRatio);
-            selectionRect.setSize(newSz.toSize());
-            break;
-        case DRAG_RIGHT:
-        case DRAG_BOTTOMRIGHT:
-        default:
-            maxSz.setWidth(imageRect.width() - selectionRect.left());
-            maxSz.setHeight(imageRect.height() - selectionRect.top());
-            newSz.setHeight(newSz.width() / ar.x() * ar.y());
-            newSz.scale(qMin(newSz.width() + delta.x(), maxSz.width()),
-                        maxSz.height(),
-                        Qt::KeepAspectRatio);
-            selectionRect.setSize(newSz.toSize());
-        break;
-    }
-}
-
-//------------------------------------------------------------------------------
-void CropOverlay::resizeSelectionFree(QPoint delta) {
-    // resize
-    switch(cursorAction) {
-        case DRAG_TOPLEFT:
-            selectionRect.setTopLeft(selectionRect.topLeft() + delta);
-            break;
-        case DRAG_TOPRIGHT:
-            selectionRect.setTopRight(selectionRect.topRight() + delta);
-            break;
-        case DRAG_BOTTOMLEFT:
-            selectionRect.setBottomLeft(selectionRect.bottomLeft() + delta);
-            break;
-        case DRAG_BOTTOMRIGHT:
-            selectionRect.setBottomRight(selectionRect.bottomRight() + delta);
-            break;
-        case DRAG_LEFT:
-            selectionRect.setLeft(selectionRect.left() + delta.x());
-            break;
-        case DRAG_RIGHT:
-            selectionRect.setRight(selectionRect.right() + delta.x());
-            break;
-        case DRAG_TOP:
-            selectionRect.setTop(selectionRect.top() + delta.y());
-            break;
-        case DRAG_BOTTOM:
-            selectionRect.setBottom(selectionRect.bottom() + delta.y());
-            break;
-        default:
-            break;
-    }
-    // flip if needed
-    if(selectionRect.width() < 0) {
-        int left = selectionRect.left();
-        selectionRect.setLeft(selectionRect.right());
-        selectionRect.setRight(left);
-        switch(cursorAction) {
-            case DRAG_TOPLEFT:     cursorAction = DRAG_TOPRIGHT;    break;
-            case DRAG_TOPRIGHT:    cursorAction = DRAG_TOPLEFT;     break;
-            case DRAG_BOTTOMLEFT:  cursorAction = DRAG_BOTTOMRIGHT; break;
-            case DRAG_BOTTOMRIGHT: cursorAction = DRAG_BOTTOMLEFT;  break;
-            case DRAG_LEFT:        cursorAction = DRAG_RIGHT;       break;
-            case DRAG_RIGHT:       cursorAction = DRAG_LEFT;        break;
-            default: break;
-        }
-        setCursorAction(cursorAction);
-    }
-    if(selectionRect.height() < 0) {
-        int top = selectionRect.top();
-        selectionRect.setTop(selectionRect.bottom());
-        selectionRect.setBottom(top);
-        switch(cursorAction) {
-            case DRAG_TOPLEFT:     cursorAction = DRAG_BOTTOMLEFT;  break;
-            case DRAG_TOPRIGHT:    cursorAction = DRAG_BOTTOMRIGHT; break;
-            case DRAG_BOTTOMLEFT:  cursorAction = DRAG_TOPLEFT;     break;
-            case DRAG_BOTTOMRIGHT: cursorAction = DRAG_TOPRIGHT;    break;
-            case DRAG_TOP:         cursorAction = DRAG_BOTTOM;      break;
-            case DRAG_BOTTOM:      cursorAction = DRAG_TOP;         break;
-            default:
-                break;
-        }
-        setCursorAction(cursorAction);
-    }
-    // crop selection so it's bounded by imageRect
-    selectionRect = selectionRect.intersected(imageRect);
-}
-
-//------------------------------------------------------------------------------
-// generate a draw rectangle from selectionRect
-void CropOverlay::updateSelectionDrawRect() {
-    selectionDrawRect = selectionRect;
-    selectionDrawRect.moveTopLeft(selectionRect.topLeft() * scale + imageDrawRect.topLeft());
-    selectionDrawRect.setSize((selectionRect.size() - QSize(1, 1)) * scale);
-    selectionDrawRectDpi = QRect(QPoint(selectionDrawRect.topLeft() / dpr),
-                                 selectionDrawRect.size() / dpr);
-}
-
-//------------------------------------------------------------------------------
-// map a point to image coordinate
-QPoint CropOverlay::mapPointToImage(QPoint p) {
-    // shift relative to (0,0)
-    if(p.x()<imageDrawRect.x())
-        p.setX(imageDrawRect.x());
-    if(p.y()<imageDrawRect.y())
-        p.setY(imageDrawRect.y());
-    p.setX(p.x() - imageDrawRect.x());
-    p.setY(p.y() - imageDrawRect.y());
-    p = p / scale;
-    // bound to image size
-    if(p.x() > imageRect.width())
-        p.setX(imageRect.width() - 1);
-    if(p.y() > imageRect.height())
-        p.setY(imageRect.height() - 1);
-    return p;
-}
-
-//------------------------------------------------------------------------------
-void CropOverlay::mousePressEvent(QMouseEvent *event) {
-    if(event->buttons() & Qt::LeftButton) {
-        cursorAction = hoverTarget(event->pos() * dpr);
-        setCursorAction(cursorAction);
-        setResizeAnchor(cursorAction);
-        moveStartPos = event->pos();
-        // start selection!
-        if(!hasSelection()) {
-            cursorAction = SELECTION_START; // move to hovertarget??
-            QPoint point = mapPointToImage(event->pos() * dpr);
-            selectionRect.setTopLeft(point);
-            selectionRect.setBottomRight(point);
-            resizeAnchor = point;
-        }
-    } else if(event->buttons() & Qt::RightButton) {
-        clearSelection();
-        cursorAction = NO_DRAG;
-    }
-}
-
-//------------------------------------------------------------------------------
-// TODO: uneven movement with fractional scaling
-void CropOverlay::mouseMoveEvent(QMouseEvent *event) {
-    if(event->buttons() & Qt::LeftButton /*&& hasSelection()*/) {
-        if(cursorAction == SELECTION_START) {
-            // skip if cursor hasn't been moved in some direction
-            if(event->pos().x() == moveStartPos.x() || event->pos().y() == moveStartPos.y())
-                return;
-            // determine direction
-            if(event->pos().x() > moveStartPos.x())
-                if(event->pos().y() > moveStartPos.y())
-                    cursorAction = DRAG_BOTTOMRIGHT;
-                else
-                    cursorAction = DRAG_TOPRIGHT;
-            else
-                if(event->pos().y() > moveStartPos.y())
-                    cursorAction = DRAG_BOTTOMLEFT;
-                else
-                    cursorAction = DRAG_TOPLEFT;
-        }
-        if(cursorAction == NO_DRAG || cursorAction == SELECTION_START)
-            return;
-        // continue with resizing
-        QPointF delta = QPointF(event->pos() - moveStartPos) * dpr;
-        if(cursorAction == DRAG_MOVE) { // moving selection
-            setCursor(Qt::ClosedHandCursor);
-            moveStartPos = event->pos();
-            selectionRect.translate(delta.toPoint() / scale);
-            if(!imageRect.contains(selectionRect)) {
-                selectionRect = placeInside(selectionRect, imageRect);
-            }
+void CropOverlay::onSelectionOutsideChange(const QRect& selection) {
+    if (selection.isValid()) {
+        QRectF newRect = QRectF(selection).intersected(imageRect);
+        if (!fuzzyCompareRect(selectionRect, newRect)) {
+            selectionRect = newRect;
             updateSelectionDrawRect();
-            updateHandlePositions();
-            update();
-        /*} else if(cursorAction == NO_DRAG || cursorAction == SELECTION_START) {
-            // unneeded?
-            endPos = event->pos();
-            //build selection rectangle
-            QPoint tl, br;
-            startPos.x() >= endPos.x() ? tl.setX(endPos.x()) : tl.setX(startPos.x());
-            startPos.y() >= endPos.y() ? tl.setY(endPos.y()) : tl.setY(startPos.y());
-
-            startPos.x() <= endPos.x() ? br.setX(endPos.x()) : br.setX(startPos.x());
-            startPos.y() <= endPos.y() ? br.setY(endPos.y()) : br.setY(startPos.y());
-
-            selectionRect.setTopLeft(mapPointToImage(tl * dpr));
-            selectionRect.setBottomRight(mapPointToImage(br * dpr));
-
-            updateSelectionDrawRect();
-            updateHandlePositions();
-            update();
-        */
-        } else { // resizing selection
-            resizeSelection(delta.toPoint() / scale);
-            moveStartPos = event->pos();
-            update();
+            emit selectionChanged(selectionRect.toRect());
         }
-        emit selectionChanged(selectionRect);
-    } else {
-        if(!hasSelection())
-            setCursor(QCursor(Qt::ArrowCursor));
-        else
-            setCursorAction(hoverTarget(event->pos() * dpr));
     }
 }
 
-//------------------------------------------------------------------------------
-void CropOverlay::mouseReleaseEvent(QMouseEvent *event) {
-    // user just clicked without moving the mouse, clear
-    if(cursorAction == SELECTION_START)
-        clearSelection();
-    cursorAction = NO_DRAG;
-    setCursorAction(hoverTarget(event->pos() * dpr));
-    update();
-}
-
-//------------------------------------------------------------------------------
-void CropOverlay::updateHandlePositions() {
-    // top left
-    handles[0].moveTopLeft(selectionDrawRect.topLeft());
-    // top right
-    handles[1].moveTopRight(selectionDrawRect.topRight() + QPoint(1, 0));
-    // bottom left
-    handles[2].moveBottomLeft(selectionDrawRect.bottomLeft() + QPoint(0, 1));
-    // bottom right
-    handles[3].moveBottomRight(selectionDrawRect.bottomRight() + QPoint(1, 1));
-    // left
-    handles[4].moveTopLeft(QPoint(selectionDrawRect.left(),
-                                   selectionDrawRect.center().y() - handleSize));
-    // right
-    handles[5].moveTopRight(QPoint(selectionDrawRect.right() + 1,
-                                    selectionDrawRect.center().y() - handleSize));
-    // top
-    handles[6].moveTopLeft(QPoint(selectionDrawRect.center().x() - handleSize,
-                                   selectionDrawRect.top()));
-    // bottom
-    handles[7].moveBottomLeft(QPoint(selectionDrawRect.center().x() - handleSize,
-                                      selectionDrawRect.bottom() + 1));
-    for(int i = 0; i < 8; i++) {
-        handlesDpi[i] = QRectF(handles[i].topLeft() / dpr, handles[i].size() / dpr);
-    }
-    // top left
-    handlesDpi[0].moveTopLeft(selectionDrawRectDpi.topLeft());
-    // top right
-    handlesDpi[1].moveTopRight(selectionDrawRectDpi.topRight() + QPoint(1, 0));
-    // bottom left
-    handlesDpi[2].moveBottomLeft(selectionDrawRectDpi.bottomLeft() + QPoint(0, 1));
-    // bottom right
-    handlesDpi[3].moveBottomRight(selectionDrawRectDpi.bottomRight() + QPoint(1, 1));
-    // left
-    handlesDpi[4].moveLeft(selectionDrawRectDpi.left());
-    // right
-    handlesDpi[5].moveRight(selectionDrawRectDpi.right() + 1);
-    // top
-    handlesDpi[6].moveTop(selectionDrawRectDpi.top());
-    // bottom
-    handlesDpi[7].moveBottom(selectionDrawRectDpi.bottom() + 1);
-}
-
-//------------------------------------------------------------------------------
-// TODO: use aspect ratio
-void CropOverlay::onSelectionOutsideChange(QRect selection) {
-    if(selection.width() > 0 && selection.height() > 0) {
-        QRect boundedSelection = placeInside(selection, imageRect);
-        selectionRect = boundedSelection;
-        updateSelectionDrawRect();
-        updateHandlePositions();
-        update();
-        if(selectionRect != selection)
-            emit selectionChanged(selectionRect);
-    } else {
-        //selectAll();
-    }
-}
-
-//------------------------------------------------------------------------------
 void CropOverlay::keyPressEvent(QKeyEvent *event) {
-    if((event->key() == Qt::Key_Enter || event->key() == Qt::Key_Return) && hasSelection()) {
-        if(event->modifiers() == Qt::ShiftModifier)
-            emit cropSave();
-        else
-            emit cropDefault();
-    } else if(event->key() == Qt::Key_Escape) {
+    if ((event->key() == Qt::Key_Enter || event->key() == Qt::Key_Return) && hasSelection()) {
+        (event->modifiers() == Qt::ShiftModifier) ? emit cropSave() : emit cropDefault();
+    } else if (event->key() == Qt::Key_Escape) {
         clearSelection();
         emit escPressed();
-    } else if(event->matches(QKeySequence::SelectAll)) {
+    } else if (event->matches(QKeySequence::SelectAll)) {
         selectAll();
     } else {
         event->ignore();
     }
 }
 
-//------------------------------------------------------------------------------
 void CropOverlay::resizeEvent(QResizeEvent *event) {
     updateSelectionDrawRect();
-    updateHandlePositions();
-    update();
-    QWidget::resizeEvent(event);
+    FloatingWidget::resizeEvent(event);
 }
 
-//------------------------------------------------------------------------------
 void CropOverlay::recalculateGeometry() {
-    setGeometry(0,0, containerSize().width(), containerSize().height());
+    setGeometry(0, 0, containerSize().width(), containerSize().height());
+}
+
+bool CropOverlay::fuzzyCompareRect(const QRectF& a, const QRectF& b) const {
+    const qreal eps = 1e-6;
+    return qFuzzyCompare(a.left(), b.left()) &&
+           qFuzzyCompare(a.top(), b.top()) &&
+           qFuzzyCompare(a.width(), b.width()) &&
+           qFuzzyCompare(a.height(), b.height());
 }

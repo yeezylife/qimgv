@@ -5,6 +5,7 @@
 #include <QPen>
 #include <QDebug>
 #include <QPaintEvent>
+#include <memory>
 
 class MapOverlay : public QWidget
 {
@@ -66,10 +67,10 @@ protected:
     virtual void mouseReleaseEvent(QMouseEvent* event);
     virtual void resizeEvent(QResizeEvent* event);
     virtual void leaveEvent(QEvent *);
-    virtual void enterEvent(QEvent *);
-    
+    virtual void enterEvent(QEnterEvent *event);
+
 private:
     bool visibilityEnabled, imageDoesNotFit;
     class MapOverlayPrivate;
-    MapOverlayPrivate* d;
+    std::unique_ptr<MapOverlayPrivate> d;
 };

@@ -22,8 +22,6 @@ struct BaseColorScheme {
     QColor widget;
     QColor widget_border;
     QColor accent;
-    QColor folderview;
-    QColor folderview_topbar;
     QColor scrollbar;
     QColor overlay_text;
     QColor overlay;
@@ -34,8 +32,10 @@ public:
     ColorScheme();
     ColorScheme(BaseColorScheme base);
     void setBaseColors(BaseColorScheme base);
+
     // index of theme name
     int tid;
+
     // base
     QColor background;
     QColor background_fullscreen;
@@ -44,12 +44,11 @@ public:
     QColor widget;
     QColor widget_border;
     QColor accent;
-    QColor folderview;
-    QColor folderview_topbar;
     QColor scrollbar;
     QColor scrollbar_hover;
     QColor overlay_text;
     QColor overlay;
+
     // extended
     QColor text_hc2;
     QColor text_hc;
@@ -61,12 +60,7 @@ public:
     QColor panel_button;
     QColor panel_button_hover;
     QColor panel_button_pressed;
-    QColor folderview_hc;
-    QColor folderview_hc2;
-    QColor folderview_button_hover;
-    QColor folderview_button_pressed;
     QColor input_field_focus;
-
 
 private:
     void createColorVariants();

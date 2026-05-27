@@ -1,20 +1,17 @@
 #pragma once
 
 #include <QObject>
-#include <QCollator>
-#include <QElapsedTimer>
 #include <QString>
-#include <QSize>
-#include <QDebug>
+#include <QDir>
+#include <QFileInfo>
 #include <QDateTime>
 #include <QRegularExpression>
-
+#include <QCollator>
 #include <vector>
-#include <string>
-#include <iostream>
-#include <filesystem>
+#include <unordered_map>
 #include <algorithm>
-
+#include <ranges>
+#include <filesystem>
 #include "settings.h"
 #include "watchers/directorywatcher.h"
 #include "utils/stuff.h"
@@ -24,7 +21,8 @@
 #include "windows.h"
 #endif
 
-enum FileListSource { // rename? wip
+enum FileListSource {
+    // rename? wip
     SOURCE_DIRECTORY,
     SOURCE_DIRECTORY_RECURSIVE,
     SOURCE_LIST
@@ -32,63 +30,114 @@ enum FileListSource { // rename? wip
 
 class DirectoryManager;
 
-typedef bool (DirectoryManager::*CompareFunction)(const FSEntry &e1, const FSEntry &e2) const;
-
-//TODO: rename? EntrySomething?
-
+// 类内定义类型别名，修复编译错误
 class DirectoryManager : public QObject {
     Q_OBJECT
 public:
+    // 类型别名 - 类内定义（修复编译错误关键）
+    using CompareFunction = bool (DirectoryManager::*)(const FSEntry &e1, const FSEntry &e2) const;
+
     DirectoryManager();
+
     // ignored if the same dir is already opened
-    bool setDirectory(QString);
-    bool setDirectoryRecursive(QString);
-    QString directoryPath() const;
-    int indexOfFile(QString filePath) const;
-    int indexOfDir(QString dirPath) const;
-    QString filePathAt(int index) const;
-    unsigned long fileCount() const;
-    unsigned long dirCount() const;
-    inline bool isSupportedFile(QString filePath) const;
-    bool isEmpty() const;
-    bool containsFile(QString filePath) const;
-    QString fileNameAt(int index) const;
-    QString prevOfFile(QString filePath) const;
-    QString nextOfFile(QString filePath) const;
-    QString prevOfDir(QString filePath) const;
-    QString nextOfDir(QString filePath) const;
+    bool setDirectory(const QString &dirPath);
+    bool setDirectoryRecursive(const QString &dirPath);
+    
+    // 内联优化：移至头文件
+    inline QString directoryPath() const {
+        if(mListSource == SOURCE_DIRECTORY || mListSource == SOURCE_DIRECTORY_RECURSIVE)
+            return mDirectoryPath;
+        return "";
+    }
+
+    int indexOfFile(const QString &filePath) const;
+    int indexOfDir(const QString &dirPath) const;
+    const QString &filePathAt(int index) const;
+    
+    // 内联优化：移至头文件
+    inline unsigned long fileCount() const { return fileEntryVec.size(); }
+    inline unsigned long dirCount() const { return dirEntryVec.size(); }
+    inline unsigned long totalCount() const { return fileCount() + dirCount(); }
+
+    inline bool isSupportedFile(const QString &filePath) const;
+    
+    // 内联优化：移至头文件
+    inline bool isEmpty() const { return fileEntryVec.empty(); }
+
+    // 内联优化：contains 方法使用哈希表查找 O(1)
+    inline bool containsFile(const QString &filePath) const {
+        return mFileIndexMap.contains(filePath);
+    }
+
+    inline bool containsDir(const QString &dirPath) const {
+        return mDirIndexMap.contains(dirPath);
+    }
+
+    const QString &fileNameAt(int index) const;
+    const QString &prevOfFile(const QString &filePath) const;
+    const QString &nextOfFile(const QString &filePath) const;
+    const QString &prevOfDir(const QString &dirPath) const;
+    const QString &nextOfDir(const QString &dirPath) const;
     void sortEntryLists();
-    QDateTime lastModified(QString filePath) const;
-
-    QString firstFile() const;
-    QString lastFile() const;
+    QDateTime lastModified(const QString &filePath) const;
+    const QString &firstFile() const;
+    const QString &lastFile() const;
     void setSortingMode(SortingMode mode);
-    SortingMode sortingMode() const;
-    bool isFile(QString path) const;
-    bool isDir(QString path) const;
+    
+    // 内联优化：移至头文件
+    inline SortingMode sortingMode() const { return mSortingMode; }
 
-    unsigned long totalCount() const;
-    bool containsDir(QString dirPath) const;
+    bool isFile(const QString &path) const;
+    bool isDir(const QString &path) const;
     const FSEntry &fileEntryAt(int index) const;
-    QString dirPathAt(int index) const;
-    QString dirNameAt(int index) const;
-    bool fileWatcherActive();
+    const QString &dirPathAt(int index) const;
+    const QString &dirNameAt(int index) const;
+    
+    // 内联优化：移至头文件
+    inline bool fileWatcherActive() {
+        if(!watcher) return false;
+        return watcher->isObserving();
+    }
 
     bool insertFileEntry(const QString &filePath);
     bool forceInsertFileEntry(const QString &filePath);
     void removeFileEntry(const QString &filePath);
     void updateFileEntry(const QString &filePath);
-    void renameFileEntry(const QString &oldFilePath, const QString &newName);
-
+    void renameFileEntry(const FilePath &oldFilePath, const FileName &newFileName);
     bool insertDirEntry(const QString &dirPath);
-    //bool forceInsertDirEntry(const QString &dirPath);
     void removeDirEntry(const QString &dirPath);
-    //void updateDirEntry(const QString &dirPath);
-    void renameDirEntry(const QString &oldDirPath, const QString &newName);
+    void renameDirEntry(const DirPath &oldDirPath, const DirName &newDirName);
 
-    FileListSource source() const;
+    // 内联优化：移至头文件
+    inline FileListSource source() const { return mListSource; }
 
     QStringList fileList() const;
+
+    // watcher events guard to avoid race when DirectoryModel does local rename/move/remove
+    inline void setIgnoreWatcherEvents(bool ignore) { mIgnoreWatcherEvents = ignore; }
+    inline bool ignoreWatcherEvents() const { return mIgnoreWatcherEvents; }
+
+private:
+    // 增量排序优化：记录上次排序的比较函数，避免不必要的重新排序
+    CompareFunction mLastCompareFunction = nullptr;
+    bool mFilesSorted = false;
+    bool mDirsSorted = false;
+
+    // 增量排序辅助方法
+    void sortFileEntryListsIncremental();
+    void sortDirEntryListsIncremental();
+
+    // 哈希索引映射 - 性能优化核心 (O(n) → O(1))
+    std::unordered_map<QString, int> mFileIndexMap;
+    std::unordered_map<QString, int> mDirIndexMap;
+
+    // 索引映射维护方法
+    void rebuildFileIndexMap();
+    void rebuildDirIndexMap();
+    void updateFileIndexAfterInsert(const QString &path, int index);
+    void updateFileIndexAfterRemove(const QString &path, int index);
+    void updateDirIndexAfterInsert(const QString &path, int index);
+    void updateDirIndexAfterRemove(const QString &path, int index);
 
 private:
     QRegularExpression regex;
@@ -96,35 +145,43 @@ private:
     std::vector<FSEntry> fileEntryVec, dirEntryVec;
     const FSEntry defaultEntry;
     QString mDirectoryPath;
+    DirectoryWatcher* watcher = nullptr;
+    SortingMode mSortingMode = SORT_NAME;
+    FileListSource mListSource = SOURCE_DIRECTORY;
+    // 替代 static const QString emptyString - 线程安全且性能更好
+    QString mEmptyString;
+    bool mIgnoreWatcherEvents = false;
 
-    DirectoryWatcher* watcher;
     void readSettings();
-    SortingMode mSortingMode;
-    FileListSource mListSource;
-    void loadEntryList(QString directoryPath, bool recursive);
-
+    void loadEntryList(const QString &directoryPath, bool recursive);
     bool path_entry_compare(const FSEntry &e1, const FSEntry &e2) const;
     bool path_entry_compare_reverse(const FSEntry &e1, const FSEntry &e2) const;
     bool name_entry_compare(const FSEntry &e1, const FSEntry &e2) const;
     bool name_entry_compare_reverse(const FSEntry &e1, const FSEntry &e2) const;
     bool date_entry_compare(const FSEntry &e1, const FSEntry &e2) const;
     bool date_entry_compare_reverse(const FSEntry &e1, const FSEntry &e2) const;
-    CompareFunction compareFunction();
+    auto compareFunction() -> CompareFunction;
     bool size_entry_compare(const FSEntry &e1, const FSEntry &e2) const;
     bool size_entry_compare_reverse(const FSEntry &e1, const FSEntry &e2) const;
-    void startFileWatcher(QString directoryPath);
+    void startFileWatcher(const QString &directoryPath);
     void stopFileWatcher();
+    void addEntriesFromDirectory(std::vector<FSEntry> &entryVec, const QString &directoryPath);
+    void addEntriesFromDirectoryRecursive(std::vector<FSEntry> &entryVec, const QString &directoryPath);
 
-    void addEntriesFromDirectory(std::vector<FSEntry> &entryVec, QString directoryPath);
-    void addEntriesFromDirectoryRecursive(std::vector<FSEntry> &entryVec, QString directoryPath);
-    bool checkFileRange(int index) const;
-    bool checkDirRange(int index) const;
+    // 内联优化：范围检查函数移至头文件
+    inline bool checkFileRange(int index) const {
+        return index >= 0 && index < static_cast<int>(fileEntryVec.size());
+    }
+
+    inline bool checkDirRange(int index) const {
+        return index >= 0 && index < static_cast<int>(dirEntryVec.size());
+    }
 
 private slots:
-    void onFileAddedExternal(QString fileName);
-    void onFileRemovedExternal(QString fileName);
-    void onFileModifiedExternal(QString fileName);
-    void onFileRenamedExternal(QString oldFileName, QString newFileName);
+    void onFileAddedExternal(const QString &fileName);
+    void onFileRemovedExternal(const QString &fileName);
+    void onFileModifiedExternal(const QString &fileName);
+    void onFileRenamedExternal(const QString &oldFileName, const QString &newFileName);
 
 signals:
     void loaded(const QString &path);
@@ -133,7 +190,6 @@ signals:
     void fileModified(QString filePath);
     void fileAdded(QString filePath);
     void fileRenamed(QString fromPath, int indexFrom, QString toPath, int indexTo);
-
     void dirRemoved(QString dirPath, int);
     void dirAdded(QString dirPath);
     void dirRenamed(QString fromPath, int indexFrom, QString toPath, int indexTo);

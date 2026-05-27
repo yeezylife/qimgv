@@ -5,12 +5,16 @@
 
 class WindowsWatcherPrivate;
 
-class WindowsWatcher : public DirectoryWatcher {
+class WindowsWatcher : public DirectoryWatcher
+{
     Q_OBJECT
+
 public:
-    explicit WindowsWatcher();
-    explicit WindowsWatcher(const QString &path);
-    virtual void setWatchPath(const QString& path);
+    explicit WindowsWatcher(QObject* parent = nullptr);
+    void setWatchPath(const QString& path) override;
+    void stopObserving();
+    void requestWatchPath(const QString& path);
+    void cancelIo();  // 中断阻塞中的 ReadDirectoryChangesW
 
 private:
     Q_DECLARE_PRIVATE(WindowsWatcher)

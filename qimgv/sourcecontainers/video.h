@@ -11,19 +11,20 @@ public:
     Video(QString _path);
     Video(std::unique_ptr<DocumentInfo> _info);
 
-    std::unique_ptr<QPixmap> getPixmap();
-    std::shared_ptr<const QImage> getImage();
-    int height();
-    int width();
-    QSize size();
+    void getPixmap(QPixmap& outPixmap) const override;
+    std::shared_ptr<const QImage> getImage() const override;
+    int height() const override;
+    int width() const override;
+    QSize size() const override;
 
 public slots:
-    bool save();
-    bool save(QString destPath);
+    bool save() override;
+    bool save(QString destPath) override;
 
 
 private:
-    void load();
+    void loadInternal();
+    void load() override;
 
     uint srcWidth = 0;
     uint srcHeight = 0;

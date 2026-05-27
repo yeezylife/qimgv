@@ -1,5 +1,4 @@
 #pragma once
-
 #include <QVersionNumber>
 
-extern QVersionNumber appVersion;
+extern const QVersionNumber& appVersion;

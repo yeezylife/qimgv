@@ -3,16 +3,26 @@
 
 ResizeDialog::ResizeDialog(QSize originalSize,  QWidget *parent) :
     QDialog(parent),
-    ui(new Ui::ResizeDialog),
-    lastEdited(0)
+    ui(new Ui::ResizeDialog)
 {
     ui->setupUi(this);
     setWindowModality(Qt::ApplicationModal);
-    ui->percent->setFocus();
-
+    
     this->originalSize = originalSize;
     targetSize = originalSize;
+    desktopSize = qApp->primaryScreen()->size();
+    
+    initializeDialog();
+    setupConnections();
+}
 
+ResizeDialog::~ResizeDialog() {
+    delete ui;
+}
+//------------------------------------------------------------------------------
+void ResizeDialog::initializeDialog() {
+    ui->percent->setFocus();
+    
     ui->width->setValue(originalSize.width());
     ui->height->setValue(originalSize.height());
 
@@ -20,24 +30,20 @@ ResizeDialog::ResizeDialog(QSize originalSize,  QWidget *parent) :
                              QString::number(originalSize.width()) +
                              " x " +
                              QString::number(originalSize.height()));
-
-    desktopSize = qApp->primaryScreen()->size();
+}
+//------------------------------------------------------------------------------
+void ResizeDialog::setupConnections() {
     connect(ui->byPercentage,   &QRadioButton::toggled, this, &ResizeDialog::onPercentageRadioButton);
     connect(ui->byAbsoluteSize, &QRadioButton::toggled, this, &ResizeDialog::onAbsoluteSizeRadioButton);
     connect(ui->percent, qOverload<double>(&QDoubleSpinBox::valueChanged), this, &ResizeDialog::percentChanged);
     connect(ui->width,  qOverload<int>(&QSpinBox::valueChanged), this, &ResizeDialog::widthChanged);
     connect(ui->height, qOverload<int>(&QSpinBox::valueChanged), this, &ResizeDialog::heightChanged);
-    connect(ui->keepAspectRatio, &QCheckBox::toggled, this, &ResizeDialog::onAspectRatioCheckbox);
     connect(ui->resComboBox, qOverload<int>(&QComboBox::currentIndexChanged), this, &ResizeDialog::setCommonResolution);
     connect(ui->fitDesktopButton, &QPushButton::pressed, this, &ResizeDialog::fitDesktop);
     connect(ui->fillDesktopButton, &QPushButton::pressed, this, &ResizeDialog::fillDesktop);
     connect(ui->resetButton, &QPushButton::pressed, this, &ResizeDialog::reset);
     connect(ui->cancelButton, &QPushButton::pressed, this, &ResizeDialog::reject);
     connect(ui->okButton, &QPushButton::pressed, this, &ResizeDialog::sizeSelect);
-}
-
-ResizeDialog::~ResizeDialog() {
-    delete ui;
 }
 
 void ResizeDialog::sizeSelect() {
@@ -62,10 +68,7 @@ void ResizeDialog::setCommonResolution(int index) {
         case 11: res = QSize(3840, 2160); break;
         default: res = originalSize; break;
     }
-    if(ui->keepAspectRatio->isChecked())
-        targetSize = originalSize.scaled(res, Qt::KeepAspectRatio);
-    else
-        targetSize = originalSize.scaled(res, Qt::IgnoreAspectRatio);
+    targetSize = originalSize.scaled(res, Qt::KeepAspectRatio);
     updateToTargetValues();
 }
 
@@ -74,22 +77,18 @@ QSize ResizeDialog::newSize() {
 }
 
 void ResizeDialog::widthChanged(int newWidth) {
-    lastEdited = 0;
-    float factor = static_cast<float>(newWidth) / originalSize.width();
+    // 始终按原始比例计算高度
+    float factor = static_cast<float>(newWidth) / static_cast<float>(originalSize.width());
     targetSize.setWidth(newWidth);
-    if(ui->keepAspectRatio->isChecked()) {
-        targetSize.setHeight(static_cast<int>(originalSize.height() * factor));
-    }
+    targetSize.setHeight(static_cast<int>(static_cast<float>(originalSize.height()) * factor));
     updateToTargetValues();
 }
 
 void ResizeDialog::heightChanged(int newHeight) {
-    lastEdited = 1;
-    float factor = static_cast<float>(newHeight) / originalSize.height();
+    // 始终按原始比例计算宽度
+    float factor = static_cast<float>(newHeight) / static_cast<float>(originalSize.height());
     targetSize.setHeight(newHeight);
-    if(ui->keepAspectRatio->isChecked()) {
-        targetSize.setWidth(static_cast<int>(originalSize.width() * factor));
-    }
+    targetSize.setWidth(static_cast<int>(static_cast<float>(originalSize.width()) * factor));
     updateToTargetValues();
 }
 
@@ -112,45 +111,39 @@ void ResizeDialog::fillDesktop() {
     updateToTargetValues();
 }
 
-void ResizeDialog::onAspectRatioCheckbox() {
-    resetResCheckBox();
-    (lastEdited)?heightChanged(ui->height->value()):widthChanged(ui->width->value());
-}
+// 移除了 onAspectRatioCheckbox 函数
 
 void ResizeDialog::onAbsoluteSizeRadioButton() {
     ui->width->blockSignals(true);
     ui->height->blockSignals(true);
     ui->percent->blockSignals(true);
-    ui->keepAspectRatio->blockSignals(true);
+    // 不再操作 keepAspectRatio
 
     ui->width->setEnabled(true);
     ui->height->setEnabled(true);
     ui->percent->setEnabled(false);
-    ui->keepAspectRatio->setEnabled(true);
+    // 复选框已被移除，不需要设置其状态
 
     ui->width->blockSignals(false);
     ui->height->blockSignals(false);
     ui->percent->blockSignals(false);
-    ui->keepAspectRatio->blockSignals(false);
 }
 
 void ResizeDialog::onPercentageRadioButton() {
     ui->width->blockSignals(true);
     ui->height->blockSignals(true);
     ui->percent->blockSignals(true);
-    ui->keepAspectRatio->blockSignals(true);
+    // 不再操作 keepAspectRatio
 
     ui->width->setEnabled(false);
     ui->height->setEnabled(false);
     ui->percent->setEnabled(true);
-    ui->keepAspectRatio->setChecked(true);
-    ui->keepAspectRatio->setEnabled(false);
+    // 复选框已被移除，不再强制选中或禁用
     percentChanged(ui->percent->value());
 
     ui->width->blockSignals(false);
     ui->height->blockSignals(false);
     ui->percent->blockSignals(false);
-    ui->keepAspectRatio->blockSignals(false);
 }
 
 void ResizeDialog::resetResCheckBox() {
@@ -161,9 +154,8 @@ void ResizeDialog::resetResCheckBox() {
 
 void ResizeDialog::percentChanged(double newPercent) {
     double scale = newPercent / 100.;
-    targetSize.setWidth(originalSize.width()*scale);
-    targetSize.setHeight(originalSize.height()*scale);
-
+    targetSize.setWidth(static_cast<int>(static_cast<double>(originalSize.width()) * scale));
+    targetSize.setHeight(static_cast<int>(static_cast<double>(originalSize.height()) * scale));
     updateToTargetValues();
 }
 

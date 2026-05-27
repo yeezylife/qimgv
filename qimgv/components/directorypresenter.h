@@ -3,34 +3,34 @@
 #include <QObject>
 #include <memory>
 #include "gui/idirectoryview.h"
-#include "components/thumbnailer/thumbnailer.h"
 #include "directorymodel.h"
 #include "sharedresources.h"
 #include <QMimeData>
 
 //tmp
 #include <QtSvg/QSvgRenderer>
+#include <QPixmap>
 
 class DirectoryPresenter : public QObject {
     Q_OBJECT
 public:
     explicit DirectoryPresenter(QObject *parent = nullptr);
 
-    void setView(std::shared_ptr<IDirectoryView>);
-    void setModel(std::shared_ptr<DirectoryModel> newModel);
+    void setView(const std::shared_ptr<IDirectoryView> &);
+    void setModel(const std::shared_ptr<DirectoryModel> &newModel);
     void unsetModel();
 
     void selectAndFocus(int index);
-    void selectAndFocus(QString path);
+    void selectAndFocus(const QString &path);
 
-    void onFileRemoved(QString filePath, int index);
-    void onFileRenamed(QString fromPath, int indexFrom, QString toPath, int indexTo);
-    void onFileAdded(QString filePath);
-    void onFileModified(QString filePath);
+    void onFileRemoved(const QString &filePath, int index);
+    void onFileRenamed(const QString &fromPath, int indexFrom, const QString &toPath, int indexTo);
+    void onFileAdded(const QString &filePath);
+    void onFileModified(const QString &filePath);
 
-    void onDirRemoved(QString dirPath, int index);
-    void onDirRenamed(QString fromPath, int indexFrom, QString toPath, int indexTo);
-    void onDirAdded(QString dirPath);
+    void onDirRemoved(const QString &dirPath, int index);
+    void onDirRenamed(const QString &fromPath, int indexFrom, const QString &toPath, int indexTo);
+    void onDirAdded(const QString &dirPath);
 
     bool showDirs();
     void setShowDirs(bool mode);
@@ -49,8 +49,6 @@ public slots:
     void reloadModel();
 
 private slots:
-    void generateThumbnails(QList<int>, int, bool, bool);
-    void onThumbnailReady(std::shared_ptr<Thumbnail> thumb, QString filePath);
     void populateView();
     void onItemActivated(int absoluteIndex);
     void onDraggedOut();
@@ -60,6 +58,16 @@ private slots:
 private:
     std::shared_ptr<IDirectoryView> view = nullptr;
     std::shared_ptr<DirectoryModel> model = nullptr;
-    Thumbnailer thumbnailer;
-    bool mShowDirs;
+    bool mShowDirs = false;
+    QObject *viewObject = nullptr;
+    
+    // 目录图标缓存
+    std::shared_ptr<const QPixmap> mCachedDirPixmap;
+    int mCachedDirSize = 0;
+    
+    // 辅助函数：将文件索引转换为视图中的绝对索引
+    int fileIndexToViewIndex(int fileIndex) const;
+    
+    // 辅助函数：获取 QObject 指针
+    QObject *viewAsObject();
 };

@@ -14,31 +14,31 @@ class SSideBar : public QWidget {
     Q_OBJECT
 public:
     explicit SSideBar(QWidget *parent = nullptr);
-    void addEntry(QString icon, QString name);
+    void addEntry(const QString &icon, const QString &name);
     void selectEntry(int idx);
 
 private:
     QBoxLayout *layout;
     QList<SSideBarItem *> entries;
-    Qt::Orientation orientation = Qt::Vertical;
+    int mSelectedIndex = -1;
     void selectEntryAt(QPoint pos);
 
 signals:
     void entrySelected(int);
 
 protected:
-    void mousePressEvent(QMouseEvent *event);
-    void mouseMoveEvent(QMouseEvent *event);
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
 
-    void paintEvent(QPaintEvent *event);
+    void paintEvent(QPaintEvent *event) override;
 };
 
 class SSideBarItem : public QWidget {
     Q_OBJECT
 public:
-    explicit SSideBarItem(QString icon, QString name, QWidget *parent = nullptr);
+    explicit SSideBarItem(const QString& icon, const QString& name, QWidget *parent = nullptr);
     void setHighlighted(bool mode);
-    bool highlighted();
+    bool highlighted() const;
 
 private:
     QBoxLayout *layout;
@@ -47,7 +47,7 @@ private:
     bool mHighlighted = false;
 
 protected:
-    void paintEvent(QPaintEvent *event);
+    void paintEvent(QPaintEvent *event) override;
 };
 
 #endif // SSIDEBAR_H

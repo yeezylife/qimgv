@@ -15,9 +15,9 @@ SSideBar::SSideBar(QWidget *parent) : QWidget{parent} {
     addEntry(":res/icons/common/settings/about32.png",      tr("About"));
 }
 
-void SSideBar::addEntry(QString icon, QString name) {
+void SSideBar::addEntry(const QString &icon, const QString &name) {
     SSideBarItem *entry = new SSideBarItem(icon, name);
-    layout->insertWidget(entries.count(), entry);
+    layout->insertWidget(static_cast<int>(entries.count()), entry); // 修复警告：显式转换 qsizetype -> int
     entries.append(entry);
     if(entries.count() == 1)
         selectEntry(0);
@@ -25,26 +25,27 @@ void SSideBar::addEntry(QString icon, QString name) {
 
 void SSideBar::selectEntry(int idx) {
     if(idx >= 0 && idx < entries.count()) {
-        foreach(auto entry, entries)
-            entry->setHighlighted(false);
+        if(mSelectedIndex >= 0 && mSelectedIndex < entries.count())
+            entries[mSelectedIndex]->setHighlighted(false);
         entries[idx]->setHighlighted(true);
+        mSelectedIndex = idx;
         emit entrySelected(idx);
     }
 }
 
 void SSideBar::mousePressEvent(QMouseEvent *event) {
     event->accept();
-    if(!(event->buttons() & Qt::LeftButton))
+    if(!(event->buttons() & Qt::MouseButton::LeftButton))
         return;
-    selectEntryAt(event->pos());
+    selectEntryAt(event->position().toPoint());
 
 }
 
 void SSideBar::mouseMoveEvent(QMouseEvent *event) {
     event->accept();
-    if(!(event->buttons() & Qt::LeftButton))
+    if(!(event->buttons() & Qt::MouseButton::LeftButton))
         return;
-    selectEntryAt(event->pos());
+    selectEntryAt(event->position().toPoint());
 }
 
 void SSideBar::selectEntryAt(QPoint pos) {
@@ -64,19 +65,22 @@ void SSideBar::paintEvent(QPaintEvent *event) {
     QStyleOption opt;
     opt.initFrom(this);
     QPainter p(this);
-    style()->drawPrimitive(QStyle::PE_Widget, &opt, &p, this);
+    style()->drawPrimitive(QStyle::PrimitiveElement::PE_Widget, &opt, &p, this);
 }
 
 // -------------------------------------------------------------------
 
-SSideBarItem::SSideBarItem(QString icon, QString name, QWidget *parent) : QWidget{parent} {
-    QPalette p;
-    if(p.base().color().valueF() <= 0.45f)
+SSideBarItem::SSideBarItem(const QString& icon, const QString& name, QWidget *parent)
+    : QWidget(parent)
+{
+    if(palette().base().color().valueF() <= 0.45)
         iconWidget.setColor(QColor(184,184,185));
     else
         iconWidget.setColor(QColor(70,70,70));
+
     iconWidget.setIconPath(icon);
     textLabel.setText(name);
+
     layout = new QBoxLayout(QBoxLayout::LeftToRight);
     layout->setContentsMargins(6,4,6,4);
     layout->setSpacing(7);
@@ -94,7 +98,7 @@ void SSideBarItem::setHighlighted(bool mode) {
     style()->polish(this);
 }
 
-bool SSideBarItem::highlighted() {
+bool SSideBarItem::highlighted() const {
     return mHighlighted;
 }
 
@@ -103,5 +107,5 @@ void SSideBarItem::paintEvent(QPaintEvent *event) {
     QStyleOption opt;
     opt.initFrom(this);
     QPainter p(this);
-    style()->drawPrimitive(QStyle::PE_Widget, &opt, &p, this);
+    style()->drawPrimitive(QStyle::PrimitiveElement::PE_Widget, &opt, &p, this);
 }

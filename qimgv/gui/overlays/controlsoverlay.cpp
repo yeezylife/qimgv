@@ -3,26 +3,30 @@
 ControlsOverlay::ControlsOverlay(FloatingWidgetContainer *parent) :
     FloatingWidget(parent)
 {
-    folderViewButton = new ActionButton("folderView", ":/res/icons/common/buttons/panel/folderview20.png", 30);
-    folderViewButton->setAccessibleName("ButtonSmall");
-    settingsButton = new ActionButton("openSettings", ":/res/icons/common/buttons/panel/settings20.png", 30);
-    settingsButton->setAccessibleName("ButtonSmall");
+    minimizeButton = new ActionButton("minimize", ":/res/icons/common/buttons/panel/minimize16.png", 30);
+    minimizeButton->setAccessibleName("ButtonSmall");
+    windowModeButton = new ActionButton("toggleFullscreen", ":/res/icons/common/buttons/panel/maximize16.png", 30);
+    windowModeButton->setAccessibleName("ButtonSmall");
     closeButton = new ActionButton("exit", ":/res/icons/common/buttons/panel/close16.png", 30);
     closeButton->setAccessibleName("ButtonSmall");
 
-    QWidget *horizontalLineWidget = new QWidget;
-    horizontalLineWidget->setFixedSize(5, 22);
-    horizontalLineWidget->setStyleSheet(QString("background-color: #707070; margin-left: 2px; margin-right: 2px"));
-
-    layout.setContentsMargins(0,0,0,0);
+    layout = new QHBoxLayout();
+    layout->setContentsMargins(0,0,0,0);
     this->setContentsMargins(0,0,0,0);
-    layout.setSpacing(0);
-    layout.addWidget(folderViewButton);
-    layout.addWidget(horizontalLineWidget);
-    layout.addWidget(settingsButton);
-    layout.addWidget(closeButton);
-    setLayout(&layout);
-    fitToContents();
+    layout->setSpacing(0);
+    layout->addWidget(minimizeButton);
+    layout->addWidget(windowModeButton);
+    layout->addWidget(closeButton);
+    setLayout(layout);
+    
+    // 构造函数中直接设置大小和几何，避免调用虚函数
+    mCachedContentsSize = QSize(0, 0);
+    for(int i=0; i<layout->count(); i++) {
+        mCachedContentsSize.setWidth(mCachedContentsSize.width() + layout->itemAt(i)->widget()->width());
+        mCachedContentsSize.setHeight(layout->itemAt(i)->widget()->height());
+    }
+    this->setFixedSize(mCachedContentsSize);
+    recalculateGeometryInternal();
 
     setMouseTracking(true);
 
@@ -45,21 +49,20 @@ void ControlsOverlay::show() {
 }
 
 QSize ControlsOverlay::contentsSize() {
-    QSize newSize(0, 0);
-    for(int i=0; i<layout.count(); i++) {
-        newSize.setWidth(newSize.width() + layout.itemAt(i)->widget()->width());
-        newSize.setHeight(layout.itemAt(i)->widget()->height());
-    }
-    return newSize;
+    return mCachedContentsSize;
 }
 
 void ControlsOverlay::fitToContents() {
-    this->setFixedSize(contentsSize());
+    this->setFixedSize(mCachedContentsSize);
     recalculateGeometry();
 }
 
-void ControlsOverlay::recalculateGeometry() {
+void ControlsOverlay::recalculateGeometryInternal() {
     setGeometry(containerSize().width() - width(), 0, width(), height());
+}
+
+void ControlsOverlay::recalculateGeometry() {
+    recalculateGeometryInternal();
 }
 
 #if QT_VERSION > QT_VERSION_CHECK(6,0,0)

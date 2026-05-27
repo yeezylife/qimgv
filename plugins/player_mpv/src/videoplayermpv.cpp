@@ -6,7 +6,7 @@
 #include <QFileDialog>
 
 // TODO: window flashes white when opening a video (straight from file manager)
-VideoPlayerMpv::VideoPlayerMpv(QWidget *parent) : VideoPlayer(parent) {
+VideoPlayerMpv::VideoPlayerMpv(QWidget *parent) : VideoPlayer(parent), m_paused(false) {
     setAttribute(Qt::WA_TranslucentBackground, true);
     setMouseTracking(true);
 
@@ -27,7 +27,7 @@ VideoPlayerMpv::VideoPlayerMpv(QWidget *parent) : VideoPlayer(parent) {
     connect(m_mpv, SIGNAL(playbackFinished()), this, SIGNAL(playbackFinished()));
 }
 
-bool VideoPlayerMpv::showVideo(QString file) {
+bool VideoPlayerMpv::showVideo(const QString &file) {
     if(file.isEmpty())
         return false;
     m_mpv->command(QStringList() << "loadfile" << file);
@@ -46,8 +46,7 @@ void VideoPlayerMpv::seekRelative(int pos) {
 }
 
 void VideoPlayerMpv::pauseResume() {
-    const bool paused = m_mpv->getProperty("pause").toBool();
-    setPaused(!paused);
+    setPaused(!m_paused);
 }
 
 void VideoPlayerMpv::frameStep() {
@@ -63,6 +62,7 @@ void VideoPlayerMpv::stop() {
 }
 
 void VideoPlayerMpv::setPaused(bool mode) {
+    m_paused = mode;
     m_mpv->setProperty("pause", mode);
 }
 
@@ -70,7 +70,7 @@ void VideoPlayerMpv::setMuted(bool mode) {
     m_mpv->setMuted(mode);
 }
 
-bool VideoPlayerMpv::muted() {
+bool VideoPlayerMpv::muted() const {
     return m_mpv->muted();
 }
 
@@ -86,7 +86,7 @@ void VideoPlayerMpv::setVolume(int vol) {
     m_mpv->setVolume(vol);
 }
 
-int VideoPlayerMpv::volume() {
+int VideoPlayerMpv::volume() const {
     return m_mpv->volume();
 }
 
@@ -107,7 +107,7 @@ void VideoPlayerMpv::readSettings() {
 }
 
 void VideoPlayerMpv::mousePressEvent(QMouseEvent *event) {
-    if(event->button() == Qt::LeftButton && event->type() != QEvent::MouseButtonDblClick) {
+    if(event->button() == Qt::MiddleButton && event->type() != QEvent::MouseButtonDblClick) {
         event->accept();
         this->pauseResume();
     } else {

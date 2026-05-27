@@ -1,11 +1,12 @@
 #include "mpvwidget.h"
 #include <stdexcept>
+#include <array>
 
 static void wakeup(void *ctx) {
-    QMetaObject::invokeMethod((MpvWidget*)ctx, "on_mpv_events", Qt::QueuedConnection);
+    QMetaObject::invokeMethod(static_cast<MpvWidget*>(ctx), "on_mpv_events", Qt::QueuedConnection);
 }
 
-static void *get_proc_address(void *ctx, const char *name) {
+static void *get_proc_address(void *ctx, const char *name) noexcept {
     Q_UNUSED(ctx);
     QOpenGLContext *glctx = QOpenGLContext::currentContext();
     if (!glctx)
@@ -14,7 +15,7 @@ static void *get_proc_address(void *ctx, const char *name) {
 }
 
 MpvWidget::MpvWidget(QWidget *parent, Qt::WindowFlags f)
-    : QOpenGLWidget(parent, f)
+    : QOpenGLWidget(parent, f), m_volume(100)
 {
     mpv = mpv_create();
     if(!mpv)
@@ -71,13 +72,13 @@ void MpvWidget::setOption(const QString& name, const QVariant& value) {
 
 void MpvWidget::initializeGL() {
     mpv_opengl_init_params gl_init_params{get_proc_address, nullptr};
-    mpv_render_param params[]{
-        {MPV_RENDER_PARAM_API_TYPE, const_cast<char *>(MPV_RENDER_API_TYPE_OPENGL)},
-        {MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, &gl_init_params},
-        {MPV_RENDER_PARAM_INVALID, nullptr}
+    std::array<mpv_render_param, 3> params{
+        mpv_render_param{MPV_RENDER_PARAM_API_TYPE, const_cast<char *>(MPV_RENDER_API_TYPE_OPENGL)},
+        mpv_render_param{MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, &gl_init_params},
+        mpv_render_param{MPV_RENDER_PARAM_INVALID, nullptr}
     };
 
-    if(mpv_render_context_create(&mpv_gl, mpv, params) < 0)
+    if(mpv_render_context_create(&mpv_gl, mpv, params.data()) < 0)
         throw std::runtime_error("failed to initialize mpv GL context");
     mpv_render_context_set_update_callback(mpv_gl, MpvWidget::on_update, reinterpret_cast<void *>(this));
 }
@@ -86,14 +87,14 @@ void MpvWidget::paintGL() {
     mpv_opengl_fbo mpfbo{static_cast<int>(defaultFramebufferObject()), width(), height(), 0};
     int flip_y{1};
 
-    mpv_render_param params[] = {
-        {MPV_RENDER_PARAM_OPENGL_FBO, &mpfbo},
-        {MPV_RENDER_PARAM_FLIP_Y, &flip_y},
-        {MPV_RENDER_PARAM_INVALID, nullptr}
+    std::array<mpv_render_param, 3> params{
+        mpv_render_param{MPV_RENDER_PARAM_OPENGL_FBO, &mpfbo},
+        mpv_render_param{MPV_RENDER_PARAM_FLIP_Y, &flip_y},
+        mpv_render_param{MPV_RENDER_PARAM_INVALID, nullptr}
     };
     // See render_gl.h on what OpenGL environment mpv expects, and
     // other API details.
-    mpv_render_context_render(mpv_gl, params);
+    mpv_render_context_render(mpv_gl, params.data());
 }
 
 void MpvWidget::on_mpv_events() {
@@ -154,7 +155,7 @@ void MpvWidget::maybeUpdate() {
 }
 
 void MpvWidget::on_update(void *ctx) {
-    QMetaObject::invokeMethod((MpvWidget*)ctx, "maybeUpdate");
+    QMetaObject::invokeMethod(static_cast<MpvWidget*>(ctx), "maybeUpdate");
 }
 
 void MpvWidget::setMuted(bool mode) {
@@ -164,17 +165,18 @@ void MpvWidget::setMuted(bool mode) {
         mpv::qt::set_property(mpv, "mute", "no");
 }
 
-bool MpvWidget::muted() {
-    return mpv::qt::get_property_variant(mpv, "mute").toBool();
+bool MpvWidget::muted() const {
+    return mpv::qt::get_property(mpv, "mute").toBool();
 }
 
-int MpvWidget::volume() {
-    return mpv::qt::get_property_variant(mpv, "volume").toInt();
+int MpvWidget::volume() const {
+    return m_volume;
 }
 
 void MpvWidget::setVolume(int vol) {
-    qBound(0, vol, 100);
-    mpv::qt::set_property_variant(mpv, "volume", vol);
+    vol = qBound(0, vol, 100);
+    m_volume = vol;
+    mpv::qt::set_property(mpv, "volume", vol);
 }
 
 void MpvWidget::setRepeat(bool mode) {

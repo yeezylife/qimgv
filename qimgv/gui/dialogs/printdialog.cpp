@@ -1,42 +1,33 @@
 #include "printdialog.h"
 #include "ui_printdialog.h"
+#include <QtPrintSupport/QPrinterInfo>
+#include <QFileDialog>
+#include <QPainter>
+#include <QGraphicsColorizeEffect>
+#include <QDebug>
 
 PrintDialog::PrintDialog(QWidget *parent)
     : QDialog(parent), ui(new Ui::PrintDialog)
 {
     ui->setupUi(this);
     ui->previewLabel->setContentsMargins(0,0,0,0);
+    
+    // 初始化PDF打印机
     pdfPrinter.setOutputFormat(QPrinter::PdfFormat);
     pdfPrinter.setPageSize(QPageSize(QPageSize::A4));
     pdfPrinter.setOutputFileName(" ");
-    QStringList printerList = QPrinterInfo::availablePrinterNames();
-    if(printerList.isEmpty()) {
-        ui->printerListComboBox->hide();
-        ui->printButton->setEnabled(false);
-        ui->exportPdfButton->setFocus();
-    } else {
-        ui->printerListPlaceholder->hide();
-        ui->printerListComboBox->addItems(printerList);
-        ui->printerListComboBox->setCurrentText(QPrinterInfo::defaultPrinterName());
-        if(printerList.contains(settings->lastPrinter()))
-            onPrinterSelected(settings->lastPrinter());
-        else
-            onPrinterSelected(QPrinterInfo::defaultPrinterName());
-        printPdfDefault = settings->printPdfDefault();
-    }
+    
+    initializePrinters();
+    setupConnections();
+    
+    // 加载设置
     ui->color->setChecked(settings->printColor());
     setLandscape(settings->printLandscape());
     ui->fitToPageCheckBox->setChecked(settings->printFitToPage());
+    printPdfDefault = settings->printPdfDefault();
+    
     if(printPdfDefault)
         ui->exportPdfButton->setFocus();
-    // ui signals
-    connect(ui->cancelButton, &QPushButton::clicked, this, &QWidget::close);
-    connect(ui->printButton, &QPushButton::clicked, this, &PrintDialog::print);
-    connect(ui->exportPdfButton, &QPushButton::clicked, this, &PrintDialog::exportPdf);
-    connect(ui->printerListComboBox, &QComboBox::currentTextChanged, this, &PrintDialog::onPrinterSelected);
-    connect(ui->landscape, &QRadioButton::toggled, this, &PrintDialog::setLandscape);
-    connect(ui->fitToPageCheckBox, &QCheckBox::toggled, this, &PrintDialog::updatePreview);
-    connect(ui->color, &QRadioButton::toggled, this, &PrintDialog::updatePreview);
 }
 
 void PrintDialog::saveSettings() {
@@ -54,9 +45,37 @@ PrintDialog::~PrintDialog() {
         delete printer;
     delete ui;
 }
+//------------------------------------------------------------------------------
+void PrintDialog::initializePrinters() {
+    QStringList printerList = QPrinterInfo::availablePrinterNames();
+    if(printerList.isEmpty()) {
+        ui->printerListComboBox->hide();
+        ui->printButton->setEnabled(false);
+        ui->exportPdfButton->setFocus();
+    } else {
+        ui->printerListPlaceholder->hide();
+        ui->printerListComboBox->addItems(printerList);
+        ui->printerListComboBox->setCurrentText(QPrinterInfo::defaultPrinterName());
+        if(printerList.contains(settings->lastPrinter()))
+            onPrinterSelected(settings->lastPrinter());
+        else
+            onPrinterSelected(QPrinterInfo::defaultPrinterName());
+    }
+}
+//------------------------------------------------------------------------------
+void PrintDialog::setupConnections() {
+    // ui signals
+    connect(ui->cancelButton, &QPushButton::clicked, this, &QWidget::close);
+    connect(ui->printButton, &QPushButton::clicked, this, &PrintDialog::print);
+    connect(ui->exportPdfButton, &QPushButton::clicked, this, &PrintDialog::exportPdf);
+    connect(ui->printerListComboBox, &QComboBox::currentTextChanged, this, &PrintDialog::onPrinterSelected);
+    connect(ui->landscape, &QRadioButton::toggled, this, &PrintDialog::setLandscape);
+    connect(ui->fitToPageCheckBox, &QCheckBox::toggled, this, &PrintDialog::updatePreview);
+    connect(ui->color, &QRadioButton::toggled, this, &PrintDialog::updatePreview);
+}
 
 void PrintDialog::setImage(std::shared_ptr<const QImage> _img) {
-    img = _img;
+    img = std::move(_img);
     updatePreview();
 }
 
@@ -88,9 +107,9 @@ void PrintDialog::updatePreview() {
                                imgRect.width() * scale, imgRect.height() * scale).toRect());
     QPixmap pagePixmap(fullRectScaled.size() * qApp->devicePixelRatio());
     pagePixmap.setDevicePixelRatio(qApp->devicePixelRatio());
-    auto scaledImg = img->scaled(imgRectScaled.size() * qApp->devicePixelRatio(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    auto scaledImg = img->scaled(imgRectScaled.size() * qApp->devicePixelRatio(), Qt::KeepAspectRatio, Qt::SmoothTransformation);
     if(ui->grayscale->isChecked())
-        scaledImg = scaledImg.convertToFormat(QImage::Format_Grayscale8);
+        scaledImg = std::move(scaledImg).convertToFormat(QImage::Format_Grayscale8);
     scaledImg.setDevicePixelRatio(qApp->devicePixelRatio());
     QPainter p(&pagePixmap);
     p.fillRect(pagePixmap.rect(), QColor(255,255,255));
@@ -134,7 +153,7 @@ void PrintDialog::setLandscape(bool mode) {
     updatePreview();
 }
 
-void PrintDialog::onPrinterSelected(QString name) {
+void PrintDialog::onPrinterSelected(const QString &name) { 
     if(printer)
         delete printer;
     printer = new QPrinter(QPrinterInfo::printerInfo(name));

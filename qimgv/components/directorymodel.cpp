@@ -1,19 +1,18 @@
 #include "directorymodel.h"
+#include "sourcecontainers/fsentry.h"
+#include <QScopeGuard>
 
-DirectoryModel::DirectoryModel(QObject *parent) :
-    QObject(parent),
-    fileListSource(SOURCE_DIRECTORY)
-{
+DirectoryModel::DirectoryModel(QObject *parent)
+    : QObject(parent), fileListSource(SOURCE_DIRECTORY) {
     scaler = new Scaler(&cache);
 
-    connect(&dirManager, &DirectoryManager::fileRemoved,  this, &DirectoryModel::onFileRemoved);
-    connect(&dirManager, &DirectoryManager::fileAdded,    this, &DirectoryModel::onFileAdded);
-    connect(&dirManager, &DirectoryManager::fileRenamed,  this, &DirectoryModel::onFileRenamed);
+    connect(&dirManager, &DirectoryManager::fileRemoved, this, &DirectoryModel::onFileRemoved);
+    connect(&dirManager, &DirectoryManager::fileAdded, this, &DirectoryModel::onFileAdded);
+    connect(&dirManager, &DirectoryManager::fileRenamed, this, &DirectoryModel::onFileRenamed);
     connect(&dirManager, &DirectoryManager::fileModified, this, &DirectoryModel::onFileModified);
-    connect(&dirManager, &DirectoryManager::dirRemoved,  this, &DirectoryModel::dirRemoved);
-    connect(&dirManager, &DirectoryManager::dirAdded,    this, &DirectoryModel::dirAdded);
-    connect(&dirManager, &DirectoryManager::dirRenamed,  this, &DirectoryModel::dirRenamed);
-
+    connect(&dirManager, &DirectoryManager::dirRemoved, this, &DirectoryModel::dirRemoved);
+    connect(&dirManager, &DirectoryManager::dirAdded, this, &DirectoryModel::dirAdded);
+    connect(&dirManager, &DirectoryManager::dirRenamed, this, &DirectoryModel::dirRenamed);
     connect(&dirManager, &DirectoryManager::loaded, this, &DirectoryModel::loaded);
     connect(&dirManager, &DirectoryManager::sortingChanged, this, &DirectoryModel::onSortingChanged);
     connect(&loader, &Loader::loadFinished, this, &DirectoryModel::onImageReady);
@@ -25,23 +24,23 @@ DirectoryModel::~DirectoryModel() {
     delete scaler;
 }
 
-int DirectoryModel::totalCount() const {
+size_t DirectoryModel::totalCount() const {
     return dirManager.totalCount();
 }
 
 int DirectoryModel::fileCount() const {
-    return dirManager.fileCount();
+    return static_cast<int>(dirManager.fileCount());
 }
 
 int DirectoryModel::dirCount() const {
-    return dirManager.dirCount();
+    return static_cast<int>(dirManager.dirCount());
 }
 
-int DirectoryModel::indexOfFile(QString filePath) const {
+int DirectoryModel::indexOfFile(const QString &filePath) const {
     return dirManager.indexOfFile(filePath);
 }
 
-int DirectoryModel::indexOfDir(QString filePath) const {
+int DirectoryModel::indexOfDir(const QString &filePath) const {
     return dirManager.indexOfDir(filePath);
 }
 
@@ -53,19 +52,19 @@ const FSEntry &DirectoryModel::fileEntryAt(int index) const {
     return dirManager.fileEntryAt(index);
 }
 
-QString DirectoryModel::fileNameAt(int index) const {
+const QString &DirectoryModel::fileNameAt(int index) const {
     return dirManager.fileNameAt(index);
 }
 
-QString DirectoryModel::filePathAt(int index) const {
+const QString &DirectoryModel::filePathAt(int index) const {
     return dirManager.filePathAt(index);
 }
 
-QString DirectoryModel::dirNameAt(int index) const {
+const QString &DirectoryModel::dirNameAt(int index) const {
     return dirManager.dirNameAt(index);
 }
 
-QString DirectoryModel::dirPathAt(int index) const {
+const QString &DirectoryModel::dirPathAt(int index) const {
     return dirManager.dirPathAt(index);
 }
 
@@ -77,15 +76,15 @@ FileListSource DirectoryModel::source() {
     return dirManager.source();
 }
 
-QString DirectoryModel::directoryPath() const {
+const QString DirectoryModel::directoryPath() const {
     return dirManager.directoryPath();
 }
 
-bool DirectoryModel::containsFile(QString filePath) const {
+bool DirectoryModel::containsFile(const QString &filePath) const {
     return dirManager.containsFile(filePath);
 }
 
-bool DirectoryModel::containsDir(QString dirPath) const {
+bool DirectoryModel::containsDir(const QString &dirPath) const {
     return dirManager.containsDir(dirPath);
 }
 
@@ -93,29 +92,28 @@ bool DirectoryModel::isEmpty() const {
     return dirManager.isEmpty();
 }
 
-QString DirectoryModel::firstFile() const {
+const QString &DirectoryModel::firstFile() const {
     return dirManager.firstFile();
 }
 
-QString DirectoryModel::lastFile() const {
+const QString &DirectoryModel::lastFile() const {
     return dirManager.lastFile();
 }
 
-QString DirectoryModel::nextOf(QString filePath) const {
+const QString &DirectoryModel::nextOf(const QString &filePath) const {
     return dirManager.nextOfFile(filePath);
 }
 
-QString DirectoryModel::prevOf(QString filePath) const {
+const QString &DirectoryModel::prevOf(const QString &filePath) const {
     return dirManager.prevOfFile(filePath);
 }
 
-QDateTime DirectoryModel::lastModified(QString filePath) const {
+const QDateTime DirectoryModel::lastModified(const QString &filePath) const {
     return dirManager.lastModified(filePath);
 }
 
 // -----------------------------------------------------------------------------
-
-bool DirectoryModel::forceInsert(QString filePath) {
+bool DirectoryModel::forceInsert(const QString &filePath) {
     return dirManager.forceInsertFileEntry(filePath);
 }
 
@@ -124,39 +122,63 @@ void DirectoryModel::setSortingMode(SortingMode mode) {
 }
 
 void DirectoryModel::removeFile(const QString &filePath, bool trash, FileOpResult &result) {
+    bool prevIgnore = dirManager.ignoreWatcherEvents();
+    dirManager.setIgnoreWatcherEvents(true);
+    auto watcherGuard = qScopeGuard([&]() {
+        dirManager.setIgnoreWatcherEvents(prevIgnore);
+    });
+
     if(trash)
         FileOperations::moveToTrash(filePath, result);
     else
         FileOperations::removeFile(filePath, result);
+
     if(result != FileOpResult::SUCCESS)
         return;
+
     dirManager.removeFileEntry(filePath);
-    return;
 }
 
 void DirectoryModel::renameEntry(const QString &oldPath, const QString &newName, bool force, FileOpResult &result) {
     bool isDir = dirManager.isDir(oldPath);
+
+    bool prevIgnore = dirManager.ignoreWatcherEvents();
+    dirManager.setIgnoreWatcherEvents(true);
+    auto watcherGuard = qScopeGuard([&]() {
+        dirManager.setIgnoreWatcherEvents(prevIgnore);
+    });
+
     FileOperations::rename(oldPath, newName, force, result);
-    // chew through watcher events so they wont be processed out of order
-    qApp->processEvents();
+
     if(result != FileOpResult::SUCCESS)
         return;
-    if(isDir)
-        dirManager.renameDirEntry(oldPath, newName);
-    else
-        dirManager.renameFileEntry(oldPath, newName);
+
+    if (isDir) {
+        dirManager.renameDirEntry(DirPath(oldPath),
+                                 DirName(newName));
+    } else {
+        dirManager.renameFileEntry(FilePath(oldPath),
+                                  FileName(newName));
+    }
 }
 
 void DirectoryModel::removeDir(const QString &dirPath, bool trash, bool recursive, FileOpResult &result) {
+    bool prevIgnore = dirManager.ignoreWatcherEvents();
+    dirManager.setIgnoreWatcherEvents(true);
+    auto watcherGuard = qScopeGuard([&]() {
+        dirManager.setIgnoreWatcherEvents(prevIgnore);
+    });
+
     if(trash) {
         FileOperations::moveToTrash(dirPath, result);
     } else {
         FileOperations::removeDir(dirPath, recursive, result);
     }
+
     if(result != FileOpResult::SUCCESS)
         return;
+
     dirManager.removeDirEntry(dirPath);
-    return;
 }
 
 void DirectoryModel::copyFileTo(const QString &srcFile, const QString &destDirPath, bool force, FileOpResult &result) {
@@ -164,17 +186,22 @@ void DirectoryModel::copyFileTo(const QString &srcFile, const QString &destDirPa
 }
 
 void DirectoryModel::moveFileTo(const QString &srcFile, const QString &destDirPath, bool force, FileOpResult &result) {
+    bool prevIgnore = dirManager.ignoreWatcherEvents();
+    dirManager.setIgnoreWatcherEvents(true);
+    auto watcherGuard = qScopeGuard([&]() {
+        dirManager.setIgnoreWatcherEvents(prevIgnore);
+    });
+
     FileOperations::moveFileTo(srcFile, destDirPath, force, result);
-    // chew through watcher events so they wont be processed out of order
-    qApp->processEvents();
+
     if(result == FileOpResult::SUCCESS) {
         if(destDirPath != this->directoryPath())
             dirManager.removeFileEntry(srcFile);
     }
 }
+
 // -----------------------------------------------------------------------------
-bool DirectoryModel::setDirectory(QString path) {
-    cache.clear();
+bool DirectoryModel::setDirectory(const QString &path) {
     return dirManager.setDirectory(path);
 }
 
@@ -183,30 +210,22 @@ void DirectoryModel::unload(int index) {
     cache.remove(filePath);
 }
 
-void DirectoryModel::unload(QString filePath) {
+void DirectoryModel::unload(const QString &filePath) {
     cache.remove(filePath);
-}
-
-void DirectoryModel::unloadExcept(QString filePath, bool keepNearby) {
-    QList<QString> list;
-    list << filePath;
-    if(keepNearby)  {
-        list << prevOf(filePath);
-        list << nextOf(filePath);
-    }
-    cache.trimTo(list);
 }
 
 bool DirectoryModel::loaderBusy() const {
     return loader.isBusy();
 }
 
-void DirectoryModel::onImageReady(std::shared_ptr<Image> img, const QString &path) {
+void DirectoryModel::onImageReady(const std::shared_ptr<Image> &img, const QString &path) {
     if(!img) {
         emit loadFailed(path);
         return;
     }
-    cache.remove(path);
+
+    // ✅ 直接insert即可，内部自动处理存在的情况（原地更新 + 移到MRU头）
+    // 消除一次冗余的锁获取和原子引用计数操作
     cache.insert(img);
     emit imageReady(img, path);
 }
@@ -220,17 +239,24 @@ bool DirectoryModel::saveFile(const QString &filePath, const QString &destPath) 
         return false;
     auto img = cache.get(filePath);
     if(img->save(destPath)) {
-        if(filePath == destPath) { // replace
+        if(filePath == destPath) {
+            // replace
             dirManager.updateFileEntry(destPath);
             emit fileModified(destPath);
-        } else { // manually add if we are saving to the same dir
+        } else {
+            // save to new path (save as)
+            // only manage files in the same directory
             QFileInfo fiSrc(filePath);
             QFileInfo fiDest(destPath);
-            // handle same dir
             if(fiSrc.absolutePath() == fiDest.absolutePath()) {
-                // overwrite
-                if(!dirManager.containsFile(destPath) && dirManager.insertFileEntry(destPath))
+                if(dirManager.containsFile(destPath)) {
+                    // destination file exists - overwrite
+                    dirManager.updateFileEntry(destPath);
                     emit fileModified(destPath);
+                } else if(dirManager.insertFileEntry(destPath)) {
+                    // new file added
+                    emit fileAdded(destPath);
+                }
             }
         }
         return true;
@@ -239,34 +265,33 @@ bool DirectoryModel::saveFile(const QString &filePath, const QString &destPath) 
 }
 
 // dirManager events
-
 void DirectoryModel::onSortingChanged() {
     emit sortingChanged(sortingMode());
 }
 
-void DirectoryModel::onFileAdded(QString filePath) {
+void DirectoryModel::onFileAdded(const QString &filePath) {
     emit fileAdded(filePath);
 }
 
-void DirectoryModel::onFileModified(QString filePath) {
+void DirectoryModel::onFileModified(const QString &filePath) {
     QDateTime modTime = lastModified(filePath);
-    if(modTime.isValid()) {
-        auto img = cache.get(filePath);
-        if(img) {
-            // check if file on disk is different
-            if(modTime != img->lastModified())
-                reload(filePath);
-        }
-        emit fileModified(filePath);
+    if(!modTime.isValid())
+        return;
+
+    if (auto img = cache.get(filePath)) {
+        if(modTime != img->lastModified())
+            reload(filePath);
     }
+
+    emit fileModified(filePath);
 }
 
-void DirectoryModel::onFileRemoved(QString filePath, int index) {
+void DirectoryModel::onFileRemoved(const QString &filePath, int index) {
     unload(filePath);
     emit fileRemoved(filePath, index);
 }
 
-void DirectoryModel::onFileRenamed(QString fromPath, int indexFrom, QString toPath, int indexTo) {
+void DirectoryModel::onFileRenamed(const QString &fromPath, int indexFrom, const QString &toPath, int indexTo) {
     unload(fromPath);
     emit fileRenamed(fromPath, indexFrom, toPath, indexTo);
 }
@@ -275,7 +300,7 @@ bool DirectoryModel::isLoaded(int index) const {
     return cache.contains(filePathAt(index));
 }
 
-bool DirectoryModel::isLoaded(QString filePath) const {
+bool DirectoryModel::isLoaded(const QString& filePath) const {
     return cache.contains(filePath);
 }
 
@@ -286,45 +311,48 @@ std::shared_ptr<Image> DirectoryModel::getImageAt(int index) {
 // returns cached image
 // if image is not cached, loads it in the main thread
 // for async access use loadAsync(), then catch onImageReady()
-std::shared_ptr<Image> DirectoryModel::getImage(QString filePath) {
-    std::shared_ptr<Image> img = cache.get(filePath);
-    if(!img)
-        img = loader.load(filePath);
-    return img;
+std::shared_ptr<Image> DirectoryModel::getImage(const QString &filePath) {
+    if (auto img = cache.get(filePath))
+        return img;
+    return loader.load(filePath);
 }
 
-void DirectoryModel::updateImage(QString filePath, std::shared_ptr<Image> img) {
-    if(containsFile(filePath) /*& cache.contains(filePath)*/) {
-        if(!cache.contains(filePath)) {
-            cache.insert(img);
-        } else {
-            cache.insert(img);
-            emit imageUpdated(filePath);
-        }
-    }
+void DirectoryModel::updateImage(const QString &filePath, const std::shared_ptr<Image> &img) {
+    if(!containsFile(filePath))
+        return;
+
+    bool inCache = cache.contains(filePath);
+    cache.insert(img);
+    if(inCache)
+        emit imageUpdated(filePath);
+    else
+        emit imageReady(img, filePath);
 }
 
-void DirectoryModel::load(QString filePath, bool asyncHint) {
+void DirectoryModel::load(const QString &filePath, bool asyncHint) {
     if(!containsFile(filePath) || loader.isLoading(filePath))
         return;
-    if(!cache.contains(filePath)) {
-        if(asyncHint) {
-            loader.loadAsyncPriority(filePath);
-        } else {
-            auto img = loader.load(filePath);
-            if(img) {
-                cache.insert(img);
-                emit imageReady(img, filePath);
-            } else {
-                emit loadFailed(filePath);
-            }
-        }
+
+    if (auto img = cache.get(filePath)) {
+        emit imageReady(img, filePath);
+        return;
+    }
+
+    if(asyncHint) {
+        loader.loadAsyncPriority(filePath);
+        return;
+    }
+
+    auto img = loader.load(filePath);
+    if(img) {
+        cache.insert(img);
+        emit imageReady(img, filePath);
     } else {
-        emit imageReady(cache.get(filePath), filePath);
+        emit loadFailed(filePath);
     }
 }
 
-void DirectoryModel::reload(QString filePath) {
+void DirectoryModel::reload(const QString &filePath) {
     if(cache.contains(filePath)) {
         cache.remove(filePath);
         dirManager.updateFileEntry(filePath);
@@ -332,7 +360,7 @@ void DirectoryModel::reload(QString filePath) {
     }
 }
 
-void DirectoryModel::preload(QString filePath) {
+void DirectoryModel::preload(const QString &filePath) {
     if(containsFile(filePath) && !cache.contains(filePath))
         loader.loadAsync(filePath);
 }

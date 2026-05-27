@@ -1,10 +1,11 @@
-﻿#include "directorypresenter.h"
+#include "directorypresenter.h"
 
 DirectoryPresenter::DirectoryPresenter(QObject *parent) : QObject(parent), mShowDirs(false) {
-    connect(&thumbnailer, &Thumbnailer::thumbnailReady, this, &DirectoryPresenter::onThumbnailReady);
 }
 
 void DirectoryPresenter::unsetModel() {
+    if (!model)
+        return;
     disconnect(model.get(), &DirectoryModel::fileRemoved,  this, &DirectoryPresenter::onFileRemoved);
     disconnect(model.get(), &DirectoryModel::fileAdded,    this, &DirectoryPresenter::onFileAdded);
     disconnect(model.get(), &DirectoryModel::fileRenamed,  this, &DirectoryPresenter::onFileRenamed);
@@ -13,28 +14,32 @@ void DirectoryPresenter::unsetModel() {
     disconnect(model.get(), &DirectoryModel::dirAdded,     this, &DirectoryPresenter::onDirAdded);
     disconnect(model.get(), &DirectoryModel::dirRenamed,   this, &DirectoryPresenter::onDirRenamed);
     model = nullptr;
-    // also empty view?
 }
 
-void DirectoryPresenter::setView(std::shared_ptr<IDirectoryView> _view) {
+QObject *DirectoryPresenter::viewAsObject() {
+    if (!viewObject && view)
+        viewObject = dynamic_cast<QObject *>(view.get());
+    return viewObject;
+}
+
+void DirectoryPresenter::setView(const std::shared_ptr<IDirectoryView> &_view) {
     if(view)
         return;
     view = _view;
+    viewObject = dynamic_cast<QObject *>(view.get());
     if(model)
-        view->populate(mShowDirs ? model->totalCount() : model->fileCount());
-    connect(dynamic_cast<QObject *>(view.get()), SIGNAL(itemActivated(int)),
+        view->populate(mShowDirs ? qMin(static_cast<int>(model->totalCount()), INT_MAX) : qMin(static_cast<int>(model->fileCount()), INT_MAX));
+    connect(viewObject, SIGNAL(itemActivated(int)),
             this, SLOT(onItemActivated(int)));
-    connect(dynamic_cast<QObject *>(view.get()), SIGNAL(thumbnailsRequested(QList<int>, int, bool, bool)),
-            this, SLOT(generateThumbnails(QList<int>, int, bool, bool)));
-    connect(dynamic_cast<QObject *>(view.get()), SIGNAL(draggedOut()),
+    connect(viewObject, SIGNAL(draggedOut()),
             this, SLOT(onDraggedOut()));
-    connect(dynamic_cast<QObject *>(view.get()), SIGNAL(draggedOver(int)),
+    connect(viewObject, SIGNAL(draggedOver(int)),
             this, SLOT(onDraggedOver(int)));
-    connect(dynamic_cast<QObject *>(view.get()), SIGNAL(droppedInto(const QMimeData*,QObject*,int)),
+    connect(viewObject, SIGNAL(droppedInto(const QMimeData*,QObject*,int)),
             this, SLOT(onDroppedInto(const QMimeData*,QObject*,int)));
 }
 
-void DirectoryPresenter::setModel(std::shared_ptr<DirectoryModel> newModel) {
+void DirectoryPresenter::setModel(const std::shared_ptr<DirectoryModel> &newModel) {
     if(model)
         unsetModel();
     if(!newModel)
@@ -59,7 +64,7 @@ void DirectoryPresenter::reloadModel() {
 void DirectoryPresenter::populateView() {
     if(!model || !view)
         return;
-    view->populate(mShowDirs ? model->totalCount() : model->fileCount());
+    view->populate(mShowDirs ? qMin(static_cast<int>(model->totalCount()), INT_MAX) : qMin(static_cast<int>(model->fileCount()), INT_MAX));
     selectAndFocus(0);
 }
 
@@ -69,58 +74,68 @@ void DirectoryPresenter::disconnectView() {
 
 //------------------------------------------------------------------------------
 
-void DirectoryPresenter::onFileRemoved(QString filePath, int index) {
+// 辅助函数：将文件索引转换为视图中的绝对索引
+int DirectoryPresenter::fileIndexToViewIndex(int fileIndex) const {
+    return mShowDirs ? fileIndex + model->dirCount() : fileIndex;
+}
+
+void DirectoryPresenter::onFileRemoved(const QString &filePath, int index) {
     Q_UNUSED(filePath)
     if(!view)
         return;
-    view->removeItem(mShowDirs ? index + model->dirCount() : index);
+    view->removeItem(fileIndexToViewIndex(index));
 }
 
-void DirectoryPresenter::onFileRenamed(QString fromPath, int indexFrom, QString toPath, int indexTo) {
+void DirectoryPresenter::onFileRenamed(const QString &fromPath, int indexFrom, const QString &toPath, int indexTo) {
     Q_UNUSED(fromPath)
     Q_UNUSED(toPath)
     if(!view)
         return;
-    if(mShowDirs) {
-        indexFrom += model->dirCount();
-        indexTo += model->dirCount();
-    }
+    
+    // 转换为视图索引
+    int viewIndexFrom = fileIndexToViewIndex(indexFrom);
+    int viewIndexTo = fileIndexToViewIndex(indexTo);
+    
+    // removeItem 后，如果 viewIndexFrom < viewIndexTo，插入位置需要减1
     auto oldSelection = view->selection();
-    view->removeItem(indexFrom);
-    view->insertItem(indexTo);
+    view->removeItem(viewIndexFrom);
+    if(viewIndexFrom < viewIndexTo)
+        viewIndexTo--;
+    view->insertItem(viewIndexTo);
+    
     // re-select if needed
-    if(oldSelection.contains(indexFrom)) {
+    if(oldSelection.contains(viewIndexFrom)) {
         if(oldSelection.count() == 1) {
-            view->select(indexTo);
-            view->focusOn(indexTo);
+            view->select(viewIndexTo);
+            view->focusOn(viewIndexTo);
         } else if(oldSelection.count() > 1) {
-            view->select(view->selection() << indexTo);
+            view->select(view->selection() << viewIndexTo);
         }
     }
 }
 
-void DirectoryPresenter::onFileAdded(QString filePath) {
+void DirectoryPresenter::onFileAdded(const QString &filePath) {
     if(!view)
         return;
     int index = model->indexOfFile(filePath);
-    view->insertItem(mShowDirs ? model->dirCount() + index : index);
+    view->insertItem(fileIndexToViewIndex(index));
 }
 
-void DirectoryPresenter::onFileModified(QString filePath) {
+void DirectoryPresenter::onFileModified(const QString &filePath) {
     if(!view)
         return;
     int index = model->indexOfFile(filePath);
-    view->reloadItem(mShowDirs ? model->dirCount() + index : index);
+    view->reloadItem(fileIndexToViewIndex(index));
 }
 
-void DirectoryPresenter::onDirRemoved(QString dirPath, int index) {
+void DirectoryPresenter::onDirRemoved(const QString &dirPath, int index) {
     Q_UNUSED(dirPath)
     if(!view || !mShowDirs)
         return;
     view->removeItem(index);
 }
 
-void DirectoryPresenter::onDirRenamed(QString fromPath, int indexFrom, QString toPath, int indexTo) {
+void DirectoryPresenter::onDirRenamed(const QString &fromPath, int indexFrom, const QString &toPath, int indexTo) {
     Q_UNUSED(fromPath)
     Q_UNUSED(toPath)
     if(!view || !mShowDirs)
@@ -139,7 +154,7 @@ void DirectoryPresenter::onDirRenamed(QString fromPath, int indexFrom, QString t
     }
 }
 
-void DirectoryPresenter::onDirAdded(QString dirPath) {
+void DirectoryPresenter::onDirAdded(const QString &dirPath) {
     if(!view || !mShowDirs)
         return;
     int index = model->indexOfDir(dirPath);
@@ -159,69 +174,31 @@ void DirectoryPresenter::setShowDirs(bool mode) {
 
 QList<QString> DirectoryPresenter::selectedPaths() const {
     QList<QString> paths;
-    if(!view)
+    if(!view || !model)
         return paths;
+        
+    const auto& selection = view->selection();
+    const int dirCount = model->dirCount();
+    
     if(mShowDirs) {
-        for(auto i : view->selection()) {
-            if(i < model->dirCount())
+        // 预分配容量以提高性能
+        paths.reserve(selection.size());
+        
+        for(auto i : selection) {
+            if(i < dirCount)
                 paths << model->dirPathAt(i);
             else
-                paths << model->filePathAt(i - model->dirCount());
+                paths << model->filePathAt(i - dirCount);
         }
     } else {
-        for(auto i : view->selection()) {
+        // 预分配容量以提高性能
+        paths.reserve(selection.size());
+        
+        for(auto i : selection) {
             paths << model->filePathAt(i);
         }
     }
     return paths;
-}
-
-void DirectoryPresenter::generateThumbnails(QList<int> indexes, int size, bool crop, bool force) {
-    if(!view || !model)
-        return;
-    thumbnailer.clearTasks();
-    if(!mShowDirs) {
-        for(int i : indexes)
-            thumbnailer.getThumbnailAsync(model->filePathAt(i), size, crop, force);
-        return;
-    }
-    for(int i : indexes) {
-        if(i < model->dirCount()) {
-            // tmp ------------------------------------------------------------
-            // gen thumb for a directory
-            // TODO: optimize & move dir icon loading to shared res; then overlay
-            // the mini-thumbs on top (similar to dolphin)
-            QSvgRenderer svgRenderer;
-            svgRenderer.load(QString(":/res/icons/common/other/folder32-scalable.svg"));
-            int factor = (size * 0.90f) / svgRenderer.defaultSize().width();
-            QPixmap *pixmap = new QPixmap(svgRenderer.defaultSize() * factor);
-            pixmap->fill(Qt::transparent);
-            QPainter pixPainter(pixmap);
-            svgRenderer.render(&pixPainter);
-            pixPainter.end();
-
-            ImageLib::recolor(*pixmap, settings->colorScheme().icons);
-
-            std::shared_ptr<Thumbnail> thumb(new Thumbnail(model->dirNameAt(i),
-                                                           "Folder",
-                                                           size,
-                                                           std::shared_ptr<QPixmap>(pixmap)));
-            // ^----------------------------------------------------------------
-            view->setThumbnail(i, thumb);
-        } else {
-            QString path = model->filePathAt(i - model->dirCount());
-            thumbnailer.getThumbnailAsync(path, size, crop, force);
-        }
-    }
-}
-
-void DirectoryPresenter::onThumbnailReady(std::shared_ptr<Thumbnail> thumb, QString filePath) {
-    if(!view || !model)
-        return;
-    int index = model->indexOfFile(filePath);
-    if(index == -1)
-        return;
-    view->setThumbnail(mShowDirs ? model->dirCount() + index : index, thumb);
 }
 
 void DirectoryPresenter::onItemActivated(int absoluteIndex) {
@@ -254,40 +231,49 @@ void DirectoryPresenter::onDroppedInto(const QMimeData *data, QObject *source, i
         return;
 
     // ignore drops into selected / current folder when we are the source of dropEvent
-    if(source && (view->selection().contains(targetIndex) || targetIndex == -1) )
+    if(source && (view->selection().contains(targetIndex) || targetIndex == -1))
         return;
+        
     // ignore drops into a file
     // todo: drop into a current dir when target is a file
     if(showDirs() && targetIndex >= model->dirCount())
         return;
 
-    // convert urls to qstrings
+    // convert urls to qstrings using range-based for loop
     QStringList pathList;
-    QList<QUrl> urlList = data->urls();
-    for(int i = 0; i < urlList.size(); ++i)
-        pathList.append(urlList.at(i).toLocalFile());
+    const QList<QUrl> urlList = data->urls();
+    pathList.reserve(urlList.size()); // 预分配容量
+    
+    for(const QUrl &url : urlList) {
+        pathList.append(url.toLocalFile());
+    }
 
     // get target dir path
     QString destDir;
-    if(showDirs() && targetIndex < model->dirCount())
-       destDir = model->dirPathAt(targetIndex);
-    if(destDir.isEmpty()) // fallback to the current dir
+    if(showDirs() && targetIndex < model->dirCount()) {
+        destDir = model->dirPathAt(targetIndex);
+    }
+    
+    if(destDir.isEmpty()) { // fallback to the current dir
         destDir = model->directoryPath();
+    }
+    
     pathList.removeAll(destDir); // remove target dir from source list
 
     // pass to core
     emit droppedInto(pathList, destDir);
 }
 
-void DirectoryPresenter::selectAndFocus(QString path) {
+void DirectoryPresenter::selectAndFocus(const QString &path) {
     if(!model || !view || path.isEmpty())
         return;
+        
     if(model->containsDir(path) && showDirs()) {
         int dirIndex = model->indexOfDir(path);
         view->select(dirIndex);
         view->focusOn(dirIndex);
     } else if(model->containsFile(path)) {
-        int fileIndex = showDirs() ? model->indexOfFile(path) + model->dirCount() : model->indexOfFile(path);
+        int fileIndex = fileIndexToViewIndex(model->indexOfFile(path));
         view->select(fileIndex);
         view->focusOn(fileIndex);
     }

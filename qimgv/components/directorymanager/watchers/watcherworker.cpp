@@ -1,10 +1,3 @@
 #include "watcherworker.h"
-#include <QDebug>
 
-WatcherWorker::WatcherWorker()
-{
-}
-
-void WatcherWorker::setRunning(bool running) {
-    isRunning.fetchAndStoreRelaxed(running);
-}
+// 所有实现已内联到头文件，此文件仅保留以兼容构建系统

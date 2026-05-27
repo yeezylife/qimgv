@@ -8,6 +8,7 @@
 #include "gui/overlays/zoomindicatoroverlayproxy.h"
 #include "gui/overlays/clickzoneoverlay.h"
 #include "gui/contextmenu.h"
+#include <QPointer>
 
 enum CurrentWidget {
     IMAGEVIEWER,
@@ -27,19 +28,19 @@ public:
     void setInteractionEnabled(bool mode);
     bool interactionEnabled();
 
-    bool showImage(std::unique_ptr<QPixmap> pixmap);
-    bool showAnimation(std::shared_ptr<QMovie> movie);
-    void onScalingFinished(std::unique_ptr<QPixmap> scaled);
+    bool showImage(const QPixmap& pixmap);
+    bool showAnimation(const std::shared_ptr<QMovie>& movie);
+    void onScalingFinished(const QPixmap& scaled);
     bool isDisplaying();
     bool lockZoomEnabled();
     bool lockViewEnabled();
     ScalingFilter scalingFilter();
 
 private:
-    QVBoxLayout layout;
-    std::unique_ptr<ImageViewerV2> imageViewer;
-    std::unique_ptr<VideoPlayerInitProxy> videoPlayer;
-    std::unique_ptr<ContextMenu> contextMenu;
+    QVBoxLayout *layout;
+    QPointer<ImageViewerV2> imageViewer;
+    QPointer<VideoPlayerInitProxy> videoPlayer;
+    QPointer<ContextMenu> contextMenu;
     VideoControlsProxyWrapper *videoControls;
     ZoomIndicatorOverlayProxy *zoomIndicator;
     ClickZoneOverlay *clickZoneOverlay;

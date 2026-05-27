@@ -1,27 +1,21 @@
 #pragma once
 
-#include <QStackedWidget>
-#include "gui/folderview/folderviewproxy.h"
+#include <QWidget>
 #include "gui/viewers/documentwidget.h"
-#include "settings.h"
 
-
-class CentralWidget : public QStackedWidget
+class CentralWidget : public QWidget
 {
     Q_OBJECT
 public:
-    explicit CentralWidget(std::shared_ptr<DocumentWidget> _docWidget, std::shared_ptr<FolderViewProxy> _folderView, QWidget *parent = nullptr);
+    explicit CentralWidget(DocumentWidget *docWidget,
+                           QWidget *parent = nullptr);
 
-    ViewMode currentViewMode();
+    DocumentWidget *documentViewWidget() const { return documentView; }
+
 signals:
 
 public slots:
-    void showDocumentView();
-    void showFolderView();
-    void toggleViewMode();
 
 private:
-    std::shared_ptr<DocumentWidget> documentView;
-    std::shared_ptr<FolderViewProxy> folderView;
-    ViewMode mode;
+    DocumentWidget *documentView = nullptr;
 };

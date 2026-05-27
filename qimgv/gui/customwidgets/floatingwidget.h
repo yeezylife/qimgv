@@ -11,7 +11,6 @@
 #include <QStyleOption>
 #include <QPainter>
 #include <QApplication>
-#include <QDebug>
 
 #include <QWheelEvent>
 
@@ -32,7 +31,7 @@ protected:
     // this does nothing, reimplement to use
     virtual void recalculateGeometry();
     void paintEvent(QPaintEvent *event);
-    void setContainerSize(QSize container);
+    void setContainerSize(QSize newContainer);
 
     void mousePressEvent(QMouseEvent *event);
     void mouseReleaseEvent(QMouseEvent *event);
@@ -40,7 +39,7 @@ protected:
 private:
     // size of whatever widget we are overlayed on
     QSize container;
-    bool mAcceptKeyboardFocus;
+    bool mAcceptKeyboardFocus = false;
 
 private slots:
     void onContainerResized(QSize container);

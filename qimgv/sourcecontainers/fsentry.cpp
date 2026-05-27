@@ -1,49 +1,106 @@
 #include "fsentry.h"
 
-FSEntry::FSEntry() {
+FSEntry::FSEntry() noexcept = default;
+
+static std::filesystem::path toFsPath(const QString& path) {
+#ifdef _WIN32
+    return std::filesystem::path(
+        reinterpret_cast<const wchar_t*>(path.utf16())
+    );
+#else
+    return std::filesystem::path(path.toStdString());
+#endif
 }
 
-FSEntry::FSEntry(const QString &path) {
-    std::filesystem::directory_entry stdEntry(toStdString(path));
-    QString name = QString::fromStdString(stdEntry.path().filename().generic_string());
-    if(stdEntry.is_directory()) {
-        try {
-            this->name = name;
-            this->path = path;
-            this->isDirectory = true;
-        } catch (const std::filesystem::filesystem_error &err) { }
-    } else {
-        try {
-            this->name = name;
-            this->path = path;
-            this->isDirectory = false;
-            this->size = stdEntry.file_size();
-            this->modifyTime = stdEntry.last_write_time();
-        } catch (const std::filesystem::filesystem_error &err) { }
+QString FSEntry::extractFileName(const QString& path) noexcept {
+    qsizetype pos = path.lastIndexOf('/');
+#ifdef _WIN32
+    pos = std::max(pos, path.lastIndexOf('\\'));
+#endif
+
+    if (pos < 0)
+        return path;
+
+    return path.mid(pos + 1);
+}
+
+FSEntry::FSEntry(const QString &filePath)
+{
+    std::error_code ec;
+
+    auto p = toFsPath(filePath);
+    std::filesystem::directory_entry entry(p, ec);
+
+    if (ec)
+        return;
+
+    path = filePath;
+    name = extractFileName(filePath);
+
+    isDirectory = entry.is_directory(ec);
+    if (ec)
+        return;
+
+    if (!isDirectory) {
+        size = entry.file_size(ec);
+        if (ec) return;
+
+        modifyTime = entry.last_write_time(ec);
     }
 }
 
-FSEntry::FSEntry( QString _path, QString _name, std::uintmax_t _size, std::filesystem::file_time_type _modifyTime, bool _isDirectory)
-    : path(_path),
-      name(_name),
+FSEntry::FSEntry(FilePath _path, FileName _name, std::uintmax_t _size,
+                 std::filesystem::file_time_type _modifyTime, bool _isDirectory) noexcept
+    : path(std::move(_path.value)),
+      name(std::move(_name.value)),
       size(_size),
       modifyTime(_modifyTime),
       isDirectory(_isDirectory)
-{
-}
-FSEntry::FSEntry( QString _path, QString _name, std::uintmax_t _size, bool _isDirectory)
-    : path(_path),
-      name(_name),
+{}
+
+FSEntry::FSEntry(FilePath _path, FileName _name, std::uintmax_t _size, bool _isDirectory) noexcept
+    : path(std::move(_path.value)),
+      name(std::move(_name.value)),
       size(_size),
       isDirectory(_isDirectory)
-{
-}
-FSEntry::FSEntry( QString _path, QString _name, bool _isDirectory)
-    : path(_path),
-      name(_name),
+{}
+
+FSEntry::FSEntry(FilePath _path, FileName _name, bool _isDirectory) noexcept
+    : path(std::move(_path.value)),
+      name(std::move(_name.value)),
       isDirectory(_isDirectory)
+{}
+
+std::optional<FSEntry> FSEntry::fromPath(const QString &filePath)
 {
+    std::error_code ec;
+
+    auto p = toFsPath(filePath);
+
+    std::filesystem::directory_entry entry(p, ec);
+    if (ec)
+        return std::nullopt;
+
+    FSEntry result;
+
+    result.path = filePath;
+    result.name = extractFileName(filePath);
+
+    result.isDirectory = entry.is_directory(ec);
+    if (ec)
+        return std::nullopt;
+
+    if (!result.isDirectory) {
+        result.size = entry.file_size(ec);
+        if (ec) return std::nullopt;
+
+        result.modifyTime = entry.last_write_time(ec);
+        if (ec) return std::nullopt;
+    }
+
+    return result;
 }
-bool FSEntry::operator==(const QString &anotherPath) const {
-    return this->path == anotherPath;
+
+bool FSEntry::operator==(const QString &anotherPath) const noexcept {
+    return path == anotherPath;
 }

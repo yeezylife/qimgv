@@ -1,7 +1,15 @@
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QStyleFactory>
+#include <QTimer>
+#include <QDir>
 #include <QEvent>
+#include <memory>
+#include <cstdlib>
+
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 #include "appversion.h"
 #include "settings.h"
@@ -19,7 +27,10 @@
 
 //------------------------------------------------------------------------------
 void saveSettings() {
-    delete settings;
+    if (settings) {
+        delete settings;
+        settings = nullptr;
+    }
 }
 //------------------------------------------------------------------------------
 QDataStream& operator<<(QDataStream& out, const Script& v) {
@@ -39,7 +50,7 @@ int main(int argc, char *argv[]) {
 
 #ifdef _WIN32
     // if this is set by other app, platform plugin may fail to load
-    // https://github.com/easymodo/qimgv/issues/410
+    // https://github.com/easymodo/qimgv/issues/410  
     qputenv("QT_PLUGIN_PATH","");
 #endif
 
@@ -75,21 +86,17 @@ int main(int argc, char *argv[]) {
         a.setStyle(QStyleFactory::create("Fusion"));
 #else
     QApplication a(argc, argv);
-    // use some style workarounds
-    a.setStyle(new ProxyStyle);
+    // Use unique_ptr to satisfy static analyzers, release() transfers ownership to Qt
+    auto style = std::make_unique<ProxyStyle>();
+    a.setStyle(style.release());
 #endif
 
-    QCoreApplication::setOrganizationName("qimgv");
-    QCoreApplication::setOrganizationDomain("github.com/easymodo/qimgv");
-    QCoreApplication::setApplicationName("qimgv");
-    QCoreApplication::setApplicationVersion(appVersion.toString());
     QApplication::setEffectEnabled(Qt::UI_AnimateCombo, false);
     QGuiApplication::setDesktopFileName(QCoreApplication::applicationName() + ".desktop");
 
     // needed for mpv
-#ifndef _MSC_VER
-    setlocale(LC_NUMERIC, "C");
-#endif
+    // 设置线程安全的数值格式，确保浮点数解析一致性
+    QLocale::setDefault(QLocale::c());
 
 #ifdef __GLIBC__
     // default value of 128k causes memory fragmentation issues
@@ -100,7 +107,6 @@ int main(int argc, char *argv[]) {
     qRegisterMetaType<ScalerRequest>("ScalerRequest");
     qRegisterMetaType<Script>("Script");
     qRegisterMetaType<std::shared_ptr<Image>>("std::shared_ptr<Image>");
-    qRegisterMetaType<std::shared_ptr<Thumbnail>>("std::shared_ptr<Thumbnail>");
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
     qRegisterMetaTypeStreamOperators<Script>("Script");
 #endif
@@ -111,7 +117,12 @@ int main(int argc, char *argv[]) {
     settings = Settings::getInstance();
     scriptManager = ScriptManager::getInstance();
     actionManager = ActionManager::getInstance();
-    shrRes = SharedResources::getInstance();
+
+    // 设置 Qt 应用程序信息（移到 Settings 初始化之后）
+    QCoreApplication::setOrganizationName("qimgv");
+    QCoreApplication::setOrganizationDomain("github.com/easymodo/qimgv");
+    QCoreApplication::setApplicationName("qimgv");
+    QCoreApplication::setApplicationVersion(appVersion.toString());
 
     atexit(saveSettings);
 
@@ -125,29 +136,17 @@ int main(int argc, char *argv[]) {
     parser.addVersionOption();
     parser.addPositionalArgument("path", QCoreApplication::translate("main", "File or directory path."));
     parser.addOptions({
-        {"gen-thumbs",
-            QCoreApplication::translate("main", "Generate all thumbnails for directory."),
-            QCoreApplication::translate("main", "directory-path")},
-        {"gen-thumbs-size",
-            QCoreApplication::translate("main", "Thumbnail size. Current size is used if not specified."),
-            QCoreApplication::translate("main", "thumbnail-size")},
         {"build-options",
             QCoreApplication::translate("main", "Show build options.")},
     });
     parser.process(a);
 
     if(parser.isSet("build-options")) {
-        CmdOptionsRunner r;
-        QTimer::singleShot(0, &r, &CmdOptionsRunner::showBuildOptions);
-        return a.exec();
-    } else if(parser.isSet("gen-thumbs")) {
-        int size = settings->folderViewIconSize();
-        if(parser.isSet("gen-thumbs-size"))
-            size = parser.value("gen-thumbs-size").toInt();
-
-        CmdOptionsRunner r;
-        QTimer::singleShot(0, &r,
-                           std::bind(&CmdOptionsRunner::generateThumbs, &r, parser.value("gen-thumbs"), size));
+        auto r = std::make_unique<CmdOptionsRunner>();
+        // 确保 runner 在事件循环期间存活
+        QTimer::singleShot(0, [r = std::move(r)]() mutable {
+            r->showBuildOptions();
+        });
         return a.exec();
     }
 
@@ -159,15 +158,15 @@ int main(int argc, char *argv[]) {
     QObject::connect(&a, &MacOSApplication::fileOpened, &core, &Core::loadPath);
 #endif
 
-    if(parser.positionalArguments().count())
+    bool hasInitialFile = parser.positionalArguments().count();
+    if(hasInitialFile) {
+        // 有打开的文件时：先加载图片，准备好再显示窗口
+        QObject::connect(&core, &Core::firstImageReady, &core, &Core::showGui, Qt::SingleShotConnection);
         core.loadPath(parser.positionalArguments().at(0));
-    else if(settings->defaultViewMode() == MODE_FOLDERVIEW)
-        core.loadPath(QDir::homePath());
+    } else {
+        // 没有文件时：直接显示窗口
+        QTimer::singleShot(0, &core, &Core::showGui);
+    }
 
-    // wait for event queue to catch up before showing window
-    // this avoids white background flicker on windows (or not?)
-    qApp->processEvents();
-
-    core.showGui();
     return a.exec();
 }

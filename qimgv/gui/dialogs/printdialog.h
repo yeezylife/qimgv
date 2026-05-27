@@ -3,12 +3,7 @@
 
 #include <QDialog>
 #include <QtPrintSupport/QPrinter>
-#include <QtPrintSupport/QPrinterInfo>
-#include <QFileDialog>
-#include <QPainter>
-#include <QGraphicsColorizeEffect>
-#include <QDebug>
-#include "components/thumbnailer/thumbnailer.h"
+#include <memory>
 #include "settings.h"
 
 namespace Ui {
@@ -27,14 +22,17 @@ public:
 private slots:
     void print();
     void exportPdf();
-    QRectF getImagePrintRect(QPrinter *printer);
     void updatePreview();
     void setLandscape(bool mode);
-    void onPrinterSelected(QString name);
-    QString pdfPathDialog();
+    void onPrinterSelected(const QString &name);
 
 private:
+    void initializePrinters();
+    void setupConnections();
     void saveSettings();
+    QRectF getImagePrintRect(QPrinter *printer);
+    QString pdfPathDialog();
+    
     Ui::PrintDialog *ui;
     std::shared_ptr<const QImage> img = nullptr;
     QPrinter pdfPrinter, *printer = nullptr;

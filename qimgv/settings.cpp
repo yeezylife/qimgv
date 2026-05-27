@@ -1,4 +1,5 @@
 #include "settings.h"
+#include <QHash>
 
 Settings *settings = nullptr;
 
@@ -6,26 +7,46 @@ Settings::Settings(QObject *parent) : QObject(parent) {
 #if defined(__linux__) || defined(__FreeBSD__)
     // config files
     QSettings::setDefaultFormat(QSettings::NativeFormat);
-    settingsConf = new QSettings();
-    stateConf = new QSettings(QCoreApplication::organizationName(), "savedState");
-    themeConf = new QSettings(QCoreApplication::organizationName(), "theme");
+    settingsConf = std::make_unique<QSettings>();
+    stateConf = std::make_unique<QSettings>(QCoreApplication::organizationName(), "savedState");
+    themeConf = std::make_unique<QSettings>(QCoreApplication::organizationName(), "theme");
 #else
-    mConfDir = new QDir(QApplication::applicationDirPath() + "/conf");
+    mConfDir = std::make_unique<QDir>(QApplication::applicationDirPath() + "/conf");
     mConfDir->mkpath(QApplication::applicationDirPath() + "/conf");
-    settingsConf = new QSettings(mConfDir->absolutePath() + "/" + qApp->applicationName() + ".ini", QSettings::IniFormat);
-    stateConf = new QSettings(mConfDir->absolutePath() + "/savedState.ini", QSettings::IniFormat);
-    themeConf = new QSettings(mConfDir->absolutePath() + "/theme.ini", QSettings::IniFormat);
+    settingsConf = std::make_unique<QSettings>(mConfDir->absolutePath() + "/" + qApp->applicationName() + ".ini", QSettings::IniFormat);
+    stateConf = std::make_unique<QSettings>(mConfDir->absolutePath() + "/savedState.ini", QSettings::IniFormat);
+    themeConf = std::make_unique<QSettings>(mConfDir->absolutePath() + "/theme.ini", QSettings::IniFormat);
 #endif
     fillVideoFormats();
+    mFormatsCacheValid = false;
+    mMimeTypesCacheValid = false;
+    mFormatsFilterCacheValid = false;
+    mFormatsRegexCacheValid = false;
+    
+    // 初始化缓存标志
+    mStylesheetCacheValid = false;
+    mZoomStepCacheValid = false;
+    mMouseScrollingSpeedCacheValid = false;
+    mScalingFilterCacheValid = false;
+    mWindowGeometryCacheValid = false;
+    mImageFitModeCacheValid = false;
+    mPanelPreviewsSizeCacheValid = false;
+    mJPEGSaveQualityCacheValid = false;
+    mSavedPathsCacheValid = false;
+    mBookmarksCacheValid = false;
+    mShortcutsCacheValid = false;
+    mScriptsCacheValid = false;
+    mPanelPositionCacheValid = false;
+    mSortingModeCacheValid = false;
+    mZoomIndicatorModeCacheValid = false;
+    mDefaultCropActionCacheValid = false;
+    mFocusPointIn1to1ModeCacheValid = false;
+    mImageScrollingCacheValid = false;
+    mFolderEndActionCacheValid = false;
 }
 //------------------------------------------------------------------------------
 Settings::~Settings() {
     saveTheme();
-    delete mThumbCacheDir;
-    delete mTmpDir;
-    delete settingsConf;
-    delete stateConf;
-    delete themeConf;
 }
 //------------------------------------------------------------------------------
 Settings *Settings::getInstance() {
@@ -43,8 +64,8 @@ void Settings::setupCache() {
     if(genericCacheLocation.isEmpty())
         genericCacheLocation = QDir::homePath() + "/.cache";
     genericCacheLocation.append("/" + QApplication::applicationName());
-    QString cacheLocation = settings->settingsConf->value("cacheDir", genericCacheLocation).toString();
-    mTmpDir = new QDir(cacheLocation);
+    QString cacheLocation = settingsConf->value("cacheDir", genericCacheLocation).toString();
+    mTmpDir = std::make_unique<QDir>(cacheLocation);
     mTmpDir->mkpath(mTmpDir->absolutePath());
     QFileInfo dirTest(mTmpDir->absolutePath());
     if(!dirTest.isDir() || !dirTest.isWritable() || !dirTest.exists()) {
@@ -54,23 +75,15 @@ void Settings::setupCache() {
         mTmpDir->setPath(genericCacheLocation);
         mTmpDir->mkpath(mTmpDir->absolutePath());
     }
-    mThumbCacheDir = new QDir(mTmpDir->absolutePath() + "/thumbnails");
-    mThumbCacheDir->mkpath(mThumbCacheDir->absolutePath());
 #else
-    mTmpDir = new QDir(QApplication::applicationDirPath() + "/cache");
+    mTmpDir = std::make_unique<QDir>(QApplication::applicationDirPath() + "/cache");
     mTmpDir->mkpath(mTmpDir->absolutePath());
-    mThumbCacheDir = new QDir(QApplication::applicationDirPath() + "/thumbnails");
-    mThumbCacheDir->mkpath(mThumbCacheDir->absolutePath());
 #endif
 }
 //------------------------------------------------------------------------------
 void Settings::sync() {
-    settings->settingsConf->sync();
-    settings->stateConf->sync();
-}
-//------------------------------------------------------------------------------
-QString Settings::thumbnailCacheDir() {
-    return mThumbCacheDir->path() + "/";
+    settingsConf->sync();
+    stateConf->sync();
 }
 //------------------------------------------------------------------------------
 QString Settings::tmpDir() {
@@ -79,13 +92,19 @@ QString Settings::tmpDir() {
 //------------------------------------------------------------------------------
 // this here is temporarily, will be moved to some sort of theme manager class
 void Settings::loadStylesheet() {
+    // 检查缓存是否有效
+    if (mStylesheetCacheValid) {
+        qApp->setStyleSheet(mCachedStylesheet);
+        return;
+    }
+    
     // stylesheet template file
     QFile file(":/res/styles/style-template.qss");
     if(file.open(QFile::ReadOnly)) {
         QString styleSheet = QLatin1String(file.readAll());
 
         // --- color scheme ---------------------------------------------
-        auto colors = settings->colorScheme();
+    const auto& colors = colorScheme();
         // tint color for system windows
         QPalette p;
         QColor sys_text = p.text().color();
@@ -111,22 +130,13 @@ void Settings::loadStylesheet() {
         auto fnt = QGuiApplication::font();
         QFontMetrics fm(fnt);
         // todo: use precise values for ~9-11 point sizes
-        int font_small = qMax((int)(fnt.pointSize() * 0.9f), 8);
-        int font_large = (int)(fnt.pointSize() * 1.8f);
+        int font_small = qMax(static_cast<int>(std::lround(fnt.pointSize() * 0.9)), 8);
+        int font_large = static_cast<int>(std::lround(fnt.pointSize() * 1.8));
         int text_height = fm.height();
-        int text_padding = (int)(text_height * 0.10f);
-        int text_padding_small = (int)(text_height * 0.05f);
-        int text_padding_large = (int)(text_height * 0.25f);
-
-        // folderview top panel item sizes
-        int top_panel_v_margin = 4;
-        // ensure at least 4px so its not too thin
-        int top_panel_text_padding = qMax(text_padding, 4);
-        // scale with font, 38px base size
-        int top_panel_height = qMax((text_height + top_panel_text_padding * 2 + top_panel_v_margin * 2), 38);
+        int text_padding = static_cast<int>(std::lround(text_height * 0.10));
+        int text_padding_large = static_cast<int>(std::lround(text_height * 0.25));
 
         // overlay headers
-        int overlay_header_margin = 2;
         // 32px base size
         int overlay_header_size = qMax(text_height + text_padding * 2, 30);
 
@@ -135,10 +145,10 @@ void Settings::loadStylesheet() {
 
         // pseudo-dpi to scale some widget widths
         int text_height_base = 22;
-        qreal pDpr = qMax( ((qreal)(text_height) / text_height_base), 1.0);
-        int context_menu_width = 212 * pDpr;
-        int context_menu_button_height = 32 * pDpr;
-        int rename_overlay_width = 380 * pDpr;
+        qreal pDpr = qMax( static_cast<qreal>(text_height) / text_height_base, 1.0);
+        int context_menu_width = static_cast<int>(212 * pDpr);
+        int context_menu_button_height = static_cast<int>(32 * pDpr);
+        int rename_overlay_width = static_cast<int>(380 * pDpr);
 
         //qDebug()<< "dpr=" << qApp->devicePixelRatio() << "pDpr=" << pDpr;
 
@@ -146,7 +156,6 @@ void Settings::loadStylesheet() {
         styleSheet.replace("%font_small%", QString::number(font_small)+"pt");
         styleSheet.replace("%font_large%", QString::number(font_large)+"pt");
         styleSheet.replace("%button_height%", QString::number(button_height)+"px");
-        styleSheet.replace("%top_panel_height%", QString::number(top_panel_height)+"px");
         styleSheet.replace("%overlay_header_size%", QString::number(overlay_header_size)+"px");
         styleSheet.replace("%context_menu_width%", QString::number(context_menu_width)+"px");
         styleSheet.replace("%context_menu_button_height%", QString::number(context_menu_button_height)+"px");
@@ -177,10 +186,6 @@ void Settings::loadStylesheet() {
         styleSheet.replace("%panel_button_pressed%", colors.panel_button_pressed.name());
         styleSheet.replace("%widget%",               colors.widget.name());
         styleSheet.replace("%widget_border%",        colors.widget_border.name());
-        styleSheet.replace("%folderview%",           colors.folderview.name());
-        styleSheet.replace("%folderview_topbar%",    colors.folderview_topbar.name());
-        styleSheet.replace("%folderview_hc%",        colors.folderview_hc.name());
-        styleSheet.replace("%folderview_hc2%",       colors.folderview_hc2.name());
         styleSheet.replace("%accent%",               colors.accent.name());
         styleSheet.replace("%input_field_focus%",    colors.input_field_focus.name());
         styleSheet.replace("%overlay%",              colors.overlay.name());
@@ -193,8 +198,6 @@ void Settings::loadStylesheet() {
         styleSheet.replace("%text_lc2%",             colors.text_lc2.name());
         styleSheet.replace("%scrollbar%",            colors.scrollbar.name());
         styleSheet.replace("%scrollbar_hover%",      colors.scrollbar_hover.name());
-        styleSheet.replace("%folderview_button_hover%",   colors.folderview_button_hover.name());
-        styleSheet.replace("%folderview_button_pressed%", colors.folderview_button_pressed.name());
         styleSheet.replace("%text_secondary_rgba%",  "rgba(" + QString::number(colors.text.red())   + ","
                                                              + QString::number(colors.text.green()) + ","
                                                              + QString::number(colors.text.blue())  + ",62%)");
@@ -204,22 +207,18 @@ void Settings::loadStylesheet() {
         styleSheet.replace("%overlay_rgba%",         "rgba(" + QString::number(colors.overlay.red())   + ","
                                                              + QString::number(colors.overlay.green()) + ","
                                                              + QString::number(colors.overlay.blue())  + ",90%)");
-        styleSheet.replace("%fv_backdrop_rgba%",     "rgba(" + QString::number(colors.folderview_hc2.red())   + ","
-                                                             + QString::number(colors.folderview_hc2.green()) + ","
-                                                             + QString::number(colors.folderview_hc2.blue())  + ",80%)");
-        // do not show separator line if topbar color matches folderview
-        if(colors.folderview != colors.folderview_topbar)
-            styleSheet.replace("%topbar_border_rgba%", "rgba(0,0,0,14%)");
-        else
-            styleSheet.replace("%topbar_border_rgba%", colors.folderview.name());
 
         // --- apply -------------------------------------------------
         qApp->setStyleSheet(styleSheet);
+        
+        // 缓存样式表
+        mCachedStylesheet = styleSheet;
+        mStylesheetCacheValid = true;
     }
 }
 //------------------------------------------------------------------------------
 void Settings::loadTheme() {
-    if(settings->useSystemColorScheme()) {
+    if(useSystemColorScheme()) {
         setColorScheme(ThemeStore::colorScheme(ColorSchemes::COLORS_SYSTEM));
     } else {
         BaseColorScheme base;
@@ -231,8 +230,6 @@ void Settings::loadTheme() {
         base.widget                = QColor(themeConf->value("widget",                "#252525").toString());
         base.widget_border         = QColor(themeConf->value("widget_border",         "#2c2c2c").toString());
         base.accent                = QColor(themeConf->value("accent",                "#8c9b81").toString());
-        base.folderview            = QColor(themeConf->value("folderview",            "#242424").toString());
-        base.folderview_topbar     = QColor(themeConf->value("folderview_topbar",     "#383838").toString());
         base.scrollbar             = QColor(themeConf->value("scrollbar",             "#5a5a5a").toString());
         base.overlay_text          = QColor(themeConf->value("overlay_text",          "#d2d2d2").toString());
         base.overlay               = QColor(themeConf->value("overlay",               "#1a1a1a").toString());
@@ -242,7 +239,7 @@ void Settings::loadTheme() {
     }
 }
 void Settings::saveTheme() {
-    if(settings->useSystemColorScheme())
+    if(useSystemColorScheme())
         return;
     themeConf->beginGroup("Colors");
     themeConf->setValue("background",            mColorScheme.background.name());
@@ -252,8 +249,6 @@ void Settings::saveTheme() {
     themeConf->setValue("widget",                mColorScheme.widget.name());
     themeConf->setValue("widget_border",         mColorScheme.widget_border.name());
     themeConf->setValue("accent",                mColorScheme.accent.name());
-    themeConf->setValue("folderview",            mColorScheme.folderview.name());
-    themeConf->setValue("folderview_topbar",     mColorScheme.folderview_topbar.name());
     themeConf->setValue("scrollbar",             mColorScheme.scrollbar.name());
     themeConf->setValue("overlay_text",          mColorScheme.overlay_text.name());
     themeConf->setValue("overlay",               mColorScheme.overlay.name());
@@ -267,6 +262,7 @@ const ColorScheme& Settings::colorScheme() {
 //------------------------------------------------------------------------------
 void Settings::setColorScheme(ColorScheme scheme) {
     mColorScheme = scheme;
+    mStylesheetCacheValid = false;
     loadStylesheet();
 }
 //------------------------------------------------------------------------------
@@ -288,7 +284,7 @@ void Settings::fillVideoFormats() {
 }
 //------------------------------------------------------------------------------
 QString Settings::mpvBinary() {
-    QString mpvPath = settings->settingsConf->value("mpvBinary", "").toString();
+    QString mpvPath = settingsConf->value("mpvBinary", "").toString();
     if(!QFile::exists(mpvPath)) {
     #ifdef _WIN32
         mpvPath = QCoreApplication::applicationDirPath() + "/mpv.exe";
@@ -303,100 +299,115 @@ QString Settings::mpvBinary() {
     return mpvPath;
 }
 
-void Settings::setMpvBinary(QString path) {
+void Settings::setMpvBinary(const QString &path) {
     if(QFile::exists(path)) {
-        settings->settingsConf->setValue("mpvBinary", path);
+        settingsConf->setValue("mpvBinary", path);
     }
 }
 //------------------------------------------------------------------------------
 QList<QByteArray> Settings::supportedFormats() {
-    auto formats = QImageReader::supportedImageFormats();
-    formats << "jfif";
-    if(videoPlayback())
-        formats << mVideoFormatsMap.values();
-    formats.removeAll("pdf");
-    return formats;
+    if (!mFormatsCacheValid) {
+        mCachedSupportedFormats = QImageReader::supportedImageFormats();
+        mCachedSupportedFormats << "jfif";
+        if(videoPlayback())
+            mCachedSupportedFormats << mVideoFormatsMap.values();
+        mCachedSupportedFormats.removeAll("pdf");
+        mFormatsCacheValid = true;
+    }
+    return mCachedSupportedFormats;
 }
 //------------------------------------------------------------------------------
 // (for open/save dialogs, as a single string)
 // example:  "Images (*.jpg, *.png)"
 QString Settings::supportedFormatsFilter() {
-    QString filters;
-    auto formats = supportedFormats();
-    filters.append("Supported files (");
-    for(int i = 0; i < formats.count(); i++)
-        filters.append("*." + QString(formats.at(i)) + " ");
-    filters.append(")");
-    return filters;
+    if (!mFormatsFilterCacheValid) {
+        auto formats = supportedFormats();
+        QStringList formatList;
+        formatList.reserve(formats.count());
+        for(const auto &fmt : formats)
+            formatList << "*." + QString(fmt);
+        mCachedFormatsFilter = "Supported files (" + formatList.join(" ") + ")";
+        mFormatsFilterCacheValid = true;
+    }
+    return mCachedFormatsFilter;
 }
 //------------------------------------------------------------------------------
 QString Settings::supportedFormatsRegex() {
-    QString filter;
-    QList<QByteArray> formats = supportedFormats();
-    filter.append(".*\\.(");
-    for(int i = 0; i < formats.count(); i++)
-        filter.append(QString(formats.at(i)) + "|");
-    filter.chop(1);
-    filter.append(")$");
-    return filter;
+    if (!mFormatsRegexCacheValid) {
+        auto formats = supportedFormats();
+        QStringList formatList;
+        formatList.reserve(formats.count());
+        for(const auto &fmt : formats)
+            formatList << QString(fmt);
+        mCachedFormatsRegex = ".*\\.(" + formatList.join("|") + ")$";
+        mFormatsRegexCacheValid = true;
+    }
+    return mCachedFormatsRegex;
 }
 //------------------------------------------------------------------------------
 // returns list of mime types
 QStringList Settings::supportedMimeTypes() {
-    QStringList filters;
-    QList<QByteArray> mimeTypes = QImageReader::supportedMimeTypes();
-    if(videoPlayback())
-        mimeTypes << mVideoFormatsMap.keys();
-    for(int i = 0; i < mimeTypes.count(); i++) {
-        filters << QString(mimeTypes.at(i));
+    if (!mMimeTypesCacheValid) {
+        mCachedSupportedMimeTypes.clear();
+        QList<QByteArray> mimeTypes = QImageReader::supportedMimeTypes();
+        if(videoPlayback())
+            mimeTypes << mVideoFormatsMap.keys();
+        for(int i = 0; i < mimeTypes.count(); i++) {
+            mCachedSupportedMimeTypes << QString(mimeTypes.at(i));
+        }
+        mMimeTypesCacheValid = true;
     }
-    return filters;
+    return mCachedSupportedMimeTypes;
 }
 //------------------------------------------------------------------------------
 bool Settings::videoPlayback() {
 #ifdef USE_MPV
-    return settings->settingsConf->value("videoPlayback", true).toBool();
+    return settingsConf->value("videoPlayback", true).toBool();
 #else
     return false;
 #endif
 }
 
 void Settings::setVideoPlayback(bool mode) {
-    settings->settingsConf->setValue("videoPlayback", mode);
+    settingsConf->setValue("videoPlayback", mode);
+    mFormatsCacheValid = false;
+    mMimeTypesCacheValid = false;
+    mFormatsFilterCacheValid = false;
+    mFormatsRegexCacheValid = false;
 }
 //------------------------------------------------------------------------------
 bool Settings::useSystemColorScheme() {
-    return settings->settingsConf->value("useSystemColorScheme", false).toBool();
+    return settingsConf->value("useSystemColorScheme", false).toBool();
 }
 
 void Settings::setUseSystemColorScheme(bool mode) {
-    settings->settingsConf->setValue("useSystemColorScheme", mode);
+    settingsConf->setValue("useSystemColorScheme", mode);
 }
 //------------------------------------------------------------------------------
 QVersionNumber Settings::lastVersion() {
-    int vmajor = settings->settingsConf->value("lastVerMajor", 0).toInt();
-    int vminor = settings->settingsConf->value("lastVerMinor", 0).toInt();
-    int vmicro = settings->settingsConf->value("lastVerMicro", 0).toInt();
+    int vmajor = settingsConf->value("lastVerMajor", 0).toInt();
+    int vminor = settingsConf->value("lastVerMinor", 0).toInt();
+    int vmicro = settingsConf->value("lastVerMicro", 0).toInt();
     return QVersionNumber(vmajor, vminor, vmicro);
 }
 
-void Settings::setLastVersion(QVersionNumber &ver) {
-    settings->settingsConf->setValue("lastVerMajor", ver.majorVersion());
-    settings->settingsConf->setValue("lastVerMinor", ver.minorVersion());
-    settings->settingsConf->setValue("lastVerMicro", ver.microVersion());
+void Settings::setLastVersion(const QVersionNumber &ver) {
+    settingsConf->setValue("lastVerMajor", ver.majorVersion());
+    settingsConf->setValue("lastVerMinor", ver.minorVersion());
+    settingsConf->setValue("lastVerMicro", ver.microVersion());
 }
 //------------------------------------------------------------------------------
 void Settings::setShowChangelogs(bool mode) {
-    settings->settingsConf->setValue("showChangelogs", mode);
+    settingsConf->setValue("showChangelogs", mode);
 }
 
 bool Settings::showChangelogs() {
-    return settings->settingsConf->value("showChangelogs", true).toBool();
+    return settingsConf->value("showChangelogs", true).toBool();
 }
 //------------------------------------------------------------------------------
 qreal Settings::backgroundOpacity() {
     bool ok = false;
-    qreal value = settings->settingsConf->value("backgroundOpacity", 1.0).toReal(&ok);
+    qreal value = settingsConf->value("backgroundOpacity", 1.0).toReal(&ok);
     if(!ok)
         return 0.0;
     if(value > 1.0)
@@ -411,69 +422,55 @@ void Settings::setBackgroundOpacity(qreal value) {
         value = 1.0;
     else if(value < 0.0)
         value = 0.0;
-    settings->settingsConf->setValue("backgroundOpacity", value);
+    settingsConf->setValue("backgroundOpacity", value);
 }
 //------------------------------------------------------------------------------
 bool Settings::blurBackground() {
 #ifndef USE_KDE_BLUR
     return false;
 #endif
-    return settings->settingsConf->value("blurBackground", true).toBool();
+    return settingsConf->value("blurBackground", true).toBool();
 }
 
 void Settings::setBlurBackground(bool mode) {
-    settings->settingsConf->setValue("blurBackground", mode);
+    settingsConf->setValue("blurBackground", mode);
 }
 //------------------------------------------------------------------------------
 void Settings::setSortingMode(SortingMode mode) {
     if(mode >= 6)
         mode = SortingMode::SORT_NAME;
-    settings->settingsConf->setValue("sortingMode", mode);
+    settingsConf->setValue("sortingMode", mode);
+    mSortingModeCacheValid = false;
 }
 
 SortingMode Settings::sortingMode() {
-    int mode = settings->settingsConf->value("sortingMode", 0).toInt();
+    if (mSortingModeCacheValid) {
+        return mCachedSortingMode;
+    }
+    
+    int mode = settingsConf->value("sortingMode", 0).toInt();
     if(mode < 0 || mode >= 6)
         mode = 0;
-    return static_cast<SortingMode>(mode);
+    
+    mCachedSortingMode = static_cast<SortingMode>(mode);
+    mSortingModeCacheValid = true;
+    return mCachedSortingMode;
 }
 //------------------------------------------------------------------------------
 bool Settings::playVideoSounds() {
-    return settings->settingsConf->value("playVideoSounds", false).toBool();
+    return settingsConf->value("playVideoSounds", false).toBool();
 }
 
 void Settings::setPlayVideoSounds(bool mode) {
-    settings->settingsConf->setValue("playVideoSounds", mode);
+    settingsConf->setValue("playVideoSounds", mode);
 }
 //------------------------------------------------------------------------------
 void Settings::setVolume(int vol) {
-    settings->stateConf->setValue("volume", vol);
+    stateConf->setValue("volume", vol);
 }
 
 int Settings::volume() {
-    return settings->stateConf->value("volume", 100).toInt();
-}
-//------------------------------------------------------------------------------
-FolderViewMode Settings::folderViewMode() {
-    int mode = settings->settingsConf->value("folderViewMode", 2).toInt();
-    if(mode < 0 || mode >= 3)
-        mode = 2;
-    return static_cast<FolderViewMode>(mode);
-}
-
-void Settings::setFolderViewMode(FolderViewMode mode) {
-    settings->settingsConf->setValue("folderViewMode", mode);
-}
-//------------------------------------------------------------------------------
-ThumbPanelStyle Settings::thumbPanelStyle() {
-    int mode = settings->settingsConf->value("thumbPanelStyle", 1).toInt();
-    if(mode < 0 || mode > 1)
-        mode = 1;
-    return static_cast<ThumbPanelStyle>(mode);
-}
-
-void Settings::setThumbPanelStyle(ThumbPanelStyle mode) {
-    settings->settingsConf->setValue("thumbPanelStyle", mode);
+    return stateConf->value("volume", 100).toInt();
 }
 //------------------------------------------------------------------------------
 const QMultiMap<QByteArray, QByteArray> Settings::videoFormats() const {
@@ -481,85 +478,98 @@ const QMultiMap<QByteArray, QByteArray> Settings::videoFormats() const {
 }
 //------------------------------------------------------------------------------
 int Settings::panelPreviewsSize() {
+    if (mPanelPreviewsSizeCacheValid) {
+        return mCachedPanelPreviewsSize;
+    }
+    
     bool ok = true;
-    int size = settings->settingsConf->value("panelPreviewsSize", 140).toInt(&ok);
+    int size = settingsConf->value("panelPreviewsSize", 140).toInt(&ok);
     if(!ok)
         size = 140;
     size = qBound(100, size, 250);
+    
+    mCachedPanelPreviewsSize = size;
+    mPanelPreviewsSizeCacheValid = true;
     return size;
 }
 
 void Settings::setPanelPreviewsSize(int size) {
-    settings->settingsConf->setValue("panelPreviewsSize", size);
+    settingsConf->setValue("panelPreviewsSize", size);
+    mPanelPreviewsSizeCacheValid = false;
 }
 //------------------------------------------------------------------------------
 bool Settings::usePreloader() {
-    return settings->settingsConf->value("usePreloader", true).toBool();
+    return settingsConf->value("usePreloader", true).toBool();
 }
 
 void Settings::setUsePreloader(bool mode) {
-    settings->settingsConf->setValue("usePreloader", mode);
+    settingsConf->setValue("usePreloader", mode);
 }
 //------------------------------------------------------------------------------
 bool Settings::keepFitMode() {
-    return settings->settingsConf->value("keepFitMode", false).toBool();
+    return settingsConf->value("keepFitMode", false).toBool();
 }
 
 void Settings::setKeepFitMode(bool mode) {
-    settings->settingsConf->setValue("keepFitMode", mode);
+    settingsConf->setValue("keepFitMode", mode);
 }
 //------------------------------------------------------------------------------
 bool Settings::fullscreenMode() {
-    return settings->settingsConf->value("openInFullscreen", false).toBool();
+    return settingsConf->value("openInFullscreen", false).toBool();
 }
 
 void Settings::setFullscreenMode(bool mode) {
-    settings->settingsConf->setValue("openInFullscreen", mode);
+    settingsConf->setValue("openInFullscreen", mode);
 }
 //------------------------------------------------------------------------------
 bool Settings::maximizedWindow() {
-    return settings->stateConf->value("maximizedWindow", false).toBool();
+    return stateConf->value("maximizedWindow", false).toBool();
 }
 
 void Settings::setMaximizedWindow(bool mode) {
-    settings->stateConf->setValue("maximizedWindow", mode);
+    stateConf->setValue("maximizedWindow", mode);
 }
 //------------------------------------------------------------------------------
 bool Settings::panelEnabled() {
-    return settings->settingsConf->value("panelEnabled", true).toBool();
+    return settingsConf->value("panelEnabled", true).toBool();
 }
 
 void Settings::setPanelEnabled(bool mode) {
-    settings->settingsConf->setValue("panelEnabled", mode);
+    settingsConf->setValue("panelEnabled", mode);
 }
 //------------------------------------------------------------------------------
 bool Settings::panelFullscreenOnly() {
-    return settings->settingsConf->value("panelFullscreenOnly", true).toBool();
+    return settingsConf->value("panelFullscreenOnly", true).toBool();
 }
 
 void Settings::setPanelFullscreenOnly(bool mode) {
-    settings->settingsConf->setValue("panelFullscreenOnly", mode);
+    settingsConf->setValue("panelFullscreenOnly", mode);
 }
 //------------------------------------------------------------------------------
 int Settings::lastDisplay() {
-    return settings->stateConf->value("lastDisplay", 0).toInt();
+    return stateConf->value("lastDisplay", 0).toInt();
 }
 
 void Settings::setLastDisplay(int display) {
-    settings->stateConf->setValue("lastDisplay", display);
+    stateConf->setValue("lastDisplay", display);
 }
 //------------------------------------------------------------------------------
 PanelPosition Settings::panelPosition() {
-    QString posString = settings->settingsConf->value("panelPosition", "top").toString();
-    if(posString == "top") {
-        return PanelPosition::PANEL_TOP;
-    } else if(posString == "bottom") {
-        return PanelPosition::PANEL_BOTTOM;
-    } else if(posString == "left") {
-        return PanelPosition::PANEL_LEFT;
-    } else {
-        return PanelPosition::PANEL_RIGHT;
+    if (mPanelPositionCacheValid) {
+        return mCachedPanelPosition;
     }
+    
+    static const QHash<QString, PanelPosition> posMap = {
+        {"top", PanelPosition::PANEL_TOP},
+        {"bottom", PanelPosition::PANEL_BOTTOM},
+        {"left", PanelPosition::PANEL_LEFT},
+        {"right", PanelPosition::PANEL_RIGHT}
+    };
+    QString posString = settingsConf->value("panelPosition", "top").toString();
+    
+    mCachedPanelPosition = posMap.value(posString, PanelPosition::PANEL_TOP);
+    mPanelPositionCacheValid = true;
+    return mCachedPanelPosition;
 }
 
 void Settings::setPanelPosition(PanelPosition pos) {
@@ -578,15 +588,16 @@ void Settings::setPanelPosition(PanelPosition pos) {
             posString = "right";
             break;
     }
-    settings->settingsConf->setValue("panelPosition", posString);
+    settingsConf->setValue("panelPosition", posString);
+    mPanelPositionCacheValid = false;
 }
 //------------------------------------------------------------------------------
 bool Settings::panelPinned() {
-    return settings->settingsConf->value("panelPinned", false).toBool();
+    return settingsConf->value("panelPinned", false).toBool();
 }
 
 void Settings::setPanelPinned(bool mode) {
-    settings->settingsConf->setValue("panelPinned", mode);
+    settingsConf->setValue("panelPinned", mode);
 }
 //------------------------------------------------------------------------------
 /*
@@ -596,40 +607,56 @@ void Settings::setPanelPinned(bool mode) {
  * 3: fit window (stretch)
  */
 ImageFitMode Settings::imageFitMode() {
-    int mode = settings->settingsConf->value("defaultFitMode", 0).toInt();
+    if (mImageFitModeCacheValid) {
+        return mCachedImageFitMode;
+    }
+    
+    int mode = settingsConf->value("defaultFitMode", 0).toInt();
     if(mode < 0 || mode > 3) {
         qDebug() << "Settings: Invalid fit mode ( " + QString::number(mode) + " ). Resetting to default.";
         mode = 0;
     }
-    return static_cast<ImageFitMode>(mode);
+    
+    mCachedImageFitMode = static_cast<ImageFitMode>(mode);
+    mImageFitModeCacheValid = true;
+    return mCachedImageFitMode;
 }
 
 void Settings::setImageFitMode(ImageFitMode mode) {
-    int modeInt = static_cast<ImageFitMode>(mode);
+    int modeInt = static_cast<int>(mode);
     if(modeInt < 0 || modeInt > 3) {
         qDebug() << "Settings: Invalid fit mode ( " + QString::number(modeInt) + " ). Resetting to default.";
         modeInt = 0;
     }
-    settings->settingsConf->setValue("defaultFitMode", modeInt);
+    settingsConf->setValue("defaultFitMode", modeInt);
+    mImageFitModeCacheValid = false;
 }
 //------------------------------------------------------------------------------
 QRect Settings::windowGeometry() {
-    QRect savedRect = settings->stateConf->value("windowGeometry").toRect();
+    if (mWindowGeometryCacheValid) {
+        return mCachedWindowGeometry;
+    }
+    
+    QRect savedRect = stateConf->value("windowGeometry").toRect();
     if(savedRect.size().isEmpty())
         savedRect.setRect(100, 100, 900, 600);
+    
+    mCachedWindowGeometry = savedRect;
+    mWindowGeometryCacheValid = true;
     return savedRect;
 }
 
 void Settings::setWindowGeometry(QRect geometry) {
-    settings->stateConf->setValue("windowGeometry", geometry);
+    stateConf->setValue("windowGeometry", geometry);
+    mWindowGeometryCacheValid = false;
 }
 //------------------------------------------------------------------------------
 bool Settings::loopSlideshow() {
-    return settings->settingsConf->value("loopSlideshow", false).toBool();
+    return settingsConf->value("loopSlideshow", false).toBool();
 }
 
 void Settings::setLoopSlideshow(bool mode) {
-    settings->settingsConf->setValue("loopSlideshow", mode);
+    settingsConf->setValue("loopSlideshow", mode);
 }
 //------------------------------------------------------------------------------
 void Settings::sendChangeNotification() {
@@ -637,22 +664,30 @@ void Settings::sendChangeNotification() {
 }
 //------------------------------------------------------------------------------
 void Settings::readShortcuts(QMap<QString, QString> &shortcuts) {
-    settings->settingsConf->beginGroup("Controls");
+    if (mShortcutsCacheValid) {
+        shortcuts = mCachedShortcuts;
+        return;
+    }
+    
+    settingsConf->beginGroup("Controls");
     QStringList in, pair;
-    in = settings->settingsConf->value("shortcuts").toStringList();
+    in = settingsConf->value("shortcuts").toStringList();
     for(int i = 0; i < in.count(); i++) {
         pair = in[i].split("=");
-        if(!pair[0].isEmpty() && !pair[1].isEmpty()) {
+        if(pair.size() >= 2 && !pair[0].isEmpty() && !pair[1].isEmpty()) {
             if(pair[1].endsWith("eq"))
                 pair[1]=pair[1].chopped(2) + "=";
             shortcuts.insert(pair[1], pair[0]);
         }
     }
-    settings->settingsConf->endGroup();
+    settingsConf->endGroup();
+    
+    mCachedShortcuts = shortcuts;
+    mShortcutsCacheValid = true;
 }
 
 void Settings::saveShortcuts(const QMap<QString, QString> &shortcuts) {
-    settings->settingsConf->beginGroup("Controls");
+    settingsConf->beginGroup("Controls");
     QMapIterator<QString, QString> i(shortcuts);
     QStringList out;
     while(i.hasNext()) {
@@ -662,377 +697,418 @@ void Settings::saveShortcuts(const QMap<QString, QString> &shortcuts) {
         else
             out << i.value() + "=" + i.key();
     }
-    settings->settingsConf->setValue("shortcuts", out);
-    settings->settingsConf->endGroup();
+    settingsConf->setValue("shortcuts", out);
+    settingsConf->endGroup();
+    mShortcutsCacheValid = false;
 }
 //------------------------------------------------------------------------------
-void Settings::readScripts(QMap<QString, Script> &scripts) {
+void Settings::readScripts(QHash<QString, Script> &scripts) {
+    if (mScriptsCacheValid) {
+        scripts = mCachedScripts;
+        return;
+    }
+    
     scripts.clear();
-    settings->settingsConf->beginGroup("Scripts");
-    int size = settings->settingsConf->beginReadArray("script");
+    settingsConf->beginGroup("Scripts");
+    int size = settingsConf->beginReadArray("script");
     for(int i=0; i < size; i++) {
-        settings->settingsConf->setArrayIndex(i);
-        QString name = settings->settingsConf->value("name").toString();
-        QVariant value = settings->settingsConf->value("value");
+        settingsConf->setArrayIndex(i);
+        QString name = settingsConf->value("name").toString();
+        QVariant value = settingsConf->value("value");
         Script scr = value.value<Script>();
         scripts.insert(name, scr);
     }
-    settings->settingsConf->endArray();
-    settings->settingsConf->endGroup();
+    settingsConf->endArray();
+    settingsConf->endGroup();
+    
+    mCachedScripts = scripts;
+    mScriptsCacheValid = true;
 }
 
-void Settings::saveScripts(const QMap<QString, Script> &scripts) {
-    settings->settingsConf->beginGroup("Scripts");
-    settings->settingsConf->beginWriteArray("script");
-    QMapIterator<QString, Script> i(scripts);
+void Settings::saveScripts(const QHash<QString, Script> &scripts) {
+    settingsConf->beginGroup("Scripts");
+    settingsConf->beginWriteArray("script");
+    QHashIterator<QString, Script> i(scripts);
     int counter = 0;
     while(i.hasNext()) {
         i.next();
-        settings->settingsConf->setArrayIndex(counter);
-        settings->settingsConf->setValue("name", i.key());
-        settings->settingsConf->setValue("value", QVariant::fromValue(i.value()));
+        settingsConf->setArrayIndex(counter);
+        settingsConf->setValue("name", i.key());
+        settingsConf->setValue("value", QVariant::fromValue(i.value()));
         counter++;
     }
-    settings->settingsConf->endArray();
-    settings->settingsConf->endGroup();
-}
-//------------------------------------------------------------------------------
-bool Settings::squareThumbnails() {
-    return settings->settingsConf->value("squareThumbnails", false).toBool();
-}
-
-void Settings::setSquareThumbnails(bool mode) {
-    settings->settingsConf->setValue("squareThumbnails", mode);
+    settingsConf->endArray();
+    settingsConf->endGroup();
+    mScriptsCacheValid = false;
 }
 //------------------------------------------------------------------------------
 bool Settings::transparencyGrid() {
-    return settings->settingsConf->value("drawTransparencyGrid", false).toBool();
+    return settingsConf->value("drawTransparencyGrid", false).toBool();
 }
 
 void Settings::setTransparencyGrid(bool mode) {
-    settings->settingsConf->setValue("drawTransparencyGrid", mode);
+    settingsConf->setValue("drawTransparencyGrid", mode);
 }
 //------------------------------------------------------------------------------
 bool Settings::enableSmoothScroll() {
-    return settings->settingsConf->value("enableSmoothScroll", true).toBool();
+    return settingsConf->value("enableSmoothScroll", true).toBool();
 }
 
 void Settings::setEnableSmoothScroll(bool mode) {
-    settings->settingsConf->setValue("enableSmoothScroll", mode);
-}
-//------------------------------------------------------------------------------
-bool Settings::useThumbnailCache() {
-    return settings->settingsConf->value("thumbnailCache", true).toBool();
-}
-
-void Settings::setUseThumbnailCache(bool mode) {
-    settings->settingsConf->setValue("thumbnailCache", mode);
+    settingsConf->setValue("enableSmoothScroll", mode);
 }
 //------------------------------------------------------------------------------
 QStringList Settings::savedPaths() {
-    return settings->stateConf->value("savedPaths", QDir::homePath()).toStringList();
+    if (mSavedPathsCacheValid) {
+        return mCachedSavedPaths;
+    }
+    
+    mCachedSavedPaths = stateConf->value("savedPaths", QDir::homePath()).toStringList();
+    mSavedPathsCacheValid = true;
+    return mCachedSavedPaths;
 }
 
-void Settings::setSavedPaths(QStringList paths) {
-    settings->stateConf->setValue("savedPaths", paths);
+void Settings::setSavedPaths(const QStringList &paths) {
+    stateConf->setValue("savedPaths", paths);
+    mSavedPathsCacheValid = false;
 }
 //------------------------------------------------------------------------------
 QStringList Settings::bookmarks() {
-    return settings->stateConf->value("bookmarks").toStringList();
+    if (mBookmarksCacheValid) {
+        return mCachedBookmarks;
+    }
+    
+    mCachedBookmarks = stateConf->value("bookmarks").toStringList();
+    mBookmarksCacheValid = true;
+    return mCachedBookmarks;
 }
 
-void Settings::setBookmarks(QStringList paths) {
-    settings->stateConf->setValue("bookmarks", paths);
+void Settings::setBookmarks(const QStringList &paths) {
+    stateConf->setValue("bookmarks", paths);
+    mBookmarksCacheValid = false;
 }
 //------------------------------------------------------------------------------
 bool Settings::placesPanel() {
-    return settings->stateConf->value("placesPanel", true).toBool();
+    return stateConf->value("placesPanel", true).toBool();
 }
 
 void Settings::setPlacesPanel(bool mode) {
-    settings->stateConf->setValue("placesPanel", mode);
+    stateConf->setValue("placesPanel", mode);
 }
 //------------------------------------------------------------------------------
 bool Settings::placesPanelBookmarksExpanded() {
-    return settings->stateConf->value("placesPanelBookmarksExpanded", true).toBool();
+    return stateConf->value("placesPanelBookmarksExpanded", true).toBool();
 }
 
 void Settings::setPlacesPanelBookmarksExpanded(bool mode) {
-    settings->stateConf->setValue("placesPanelBookmarksExpanded", mode);
+    stateConf->setValue("placesPanelBookmarksExpanded", mode);
 }
 //------------------------------------------------------------------------------
 bool Settings::placesPanelTreeExpanded() {
-    return settings->stateConf->value("placesPanelTreeExpanded", true).toBool();
+    return stateConf->value("placesPanelTreeExpanded", true).toBool();
 }
 
 void Settings::setPlacesPanelTreeExpanded(bool mode) {
-    settings->stateConf->setValue("placesPanelTreeExpanded", mode);
+    stateConf->setValue("placesPanelTreeExpanded", mode);
 }
 //------------------------------------------------------------------------------
 int Settings::placesPanelWidth() {
-    return settings->stateConf->value("placesPanelWidth", 260).toInt();
+    return stateConf->value("placesPanelWidth", 260).toInt();
 }
 
 void Settings::setPlacesPanelWidth(int width) {
-    settings->stateConf->setValue("placesPanelWidth", width);
+    stateConf->setValue("placesPanelWidth", width);
 }
 //------------------------------------------------------------------------------
 void Settings::setSlideshowInterval(int ms) {
-    settings->settingsConf->setValue("slideshowInterval", ms);
+    settingsConf->setValue("slideshowInterval", ms);
 }
 
 int Settings::slideshowInterval() {
-    int interval = settings->settingsConf->value("slideshowInterval", 3000).toInt();
+    int interval = settingsConf->value("slideshowInterval", 3000).toInt();
     if(interval <= 0)
         interval = 3000;
     return interval;
 }
 //------------------------------------------------------------------------------
-int Settings::thumbnailerThreadCount() {
-    int count = settings->settingsConf->value("thumbnailerThreads", 4).toInt();
-    if(count < 1)
-        count = 4;
-    return count;
-}
-
-void Settings::setThumbnailerThreadCount(int count) {
-    settings->settingsConf->setValue("thumbnailerThreads", count);
-}
-//------------------------------------------------------------------------------
 bool Settings::smoothUpscaling() {
-    return settings->settingsConf->value("smoothUpscaling", true).toBool();
+    return settingsConf->value("smoothUpscaling", true).toBool();
 }
 
 void Settings::setSmoothUpscaling(bool mode) {
-    settings->settingsConf->setValue("smoothUpscaling", mode);
-}
-//------------------------------------------------------------------------------
-int Settings::folderViewIconSize() {
-    return settings->settingsConf->value("folderViewIconSize", 120).toInt();
-}
-
-void Settings::setFolderViewIconSize(int value) {
-    settings->settingsConf->setValue("folderViewIconSize", value);
+    settingsConf->setValue("smoothUpscaling", mode);
 }
 //------------------------------------------------------------------------------
 bool Settings::expandImage() {
-    return settings->settingsConf->value("expandImage", false).toBool();
+    return settingsConf->value("expandImage", false).toBool();
 }
 
 void Settings::setExpandImage(bool mode) {
-    settings->settingsConf->setValue("expandImage", mode);
+    settingsConf->setValue("expandImage", mode);
 }
 //------------------------------------------------------------------------------
 int Settings::expandLimit() {
-    return settings->settingsConf->value("expandLimit", 2).toInt();
+    return settingsConf->value("expandLimit", 2).toInt();
 }
 
 void Settings::setExpandLimit(int value) {
-    settings->settingsConf->setValue("expandLimit", value);
+    settingsConf->setValue("expandLimit", value);
 }
 //------------------------------------------------------------------------------
 int Settings::JPEGSaveQuality() {
-    int quality = std::clamp(settings->settingsConf->value("JPEGSaveQuality", 95).toInt(), 0, 100);
+    if (mJPEGSaveQualityCacheValid) {
+        return mCachedJPEGSaveQuality;
+    }
+    
+    int quality = std::clamp(settingsConf->value("JPEGSaveQuality", 95).toInt(), 0, 100);
+    mCachedJPEGSaveQuality = quality;
+    mJPEGSaveQualityCacheValid = true;
     return quality;
 }
 
 void Settings::setJPEGSaveQuality(int value) {
-    settings->settingsConf->setValue("JPEGSaveQuality", value);
+    settingsConf->setValue("JPEGSaveQuality", value);
+    mJPEGSaveQualityCacheValid = false;
 }
 //------------------------------------------------------------------------------
 ScalingFilter Settings::scalingFilter() {
+    if (mScalingFilterCacheValid) {
+        return mCachedScalingFilter;
+    }
+    
     int defaultFilter = 1;
 #ifdef USE_OPENCV
     // default to a nicer QI_FILTER_CV_CUBIC
     defaultFilter = 3;
 #endif
-    int mode = settings->settingsConf->value("scalingFilter", defaultFilter).toInt();
+    int mode = settingsConf->value("scalingFilter", defaultFilter).toInt();
 #ifndef USE_OPENCV
     if(mode > 2)
         mode = 1;
 #endif
     if(mode < 0 || mode > 4)
         mode = 1;
-    return static_cast<ScalingFilter>(mode);
+    
+    mCachedScalingFilter = static_cast<ScalingFilter>(mode);
+    mScalingFilterCacheValid = true;
+    return mCachedScalingFilter;
 }
 
 void Settings::setScalingFilter(ScalingFilter mode) {
-    settings->settingsConf->setValue("scalingFilter", mode);
+    settingsConf->setValue("scalingFilter", mode);
+    mScalingFilterCacheValid = false;
 }
 //------------------------------------------------------------------------------
 bool Settings::smoothAnimatedImages() {
-    return settings->settingsConf->value("smoothAnimatedImages", true).toBool();
+    return settingsConf->value("smoothAnimatedImages", true).toBool();
 }
 
 void Settings::setSmoothAnimatedImages(bool mode) {
-    settings->settingsConf->setValue("smoothAnimatedImages", mode);
+    settingsConf->setValue("smoothAnimatedImages", mode);
 }
 //------------------------------------------------------------------------------
 bool Settings::infoBarFullscreen() {
-    return settings->settingsConf->value("infoBarFullscreen", true).toBool();
+    return settingsConf->value("infoBarFullscreen", true).toBool();
 }
 
 void Settings::setInfoBarFullscreen(bool mode) {
-    settings->settingsConf->setValue("infoBarFullscreen", mode);
+    settingsConf->setValue("infoBarFullscreen", mode);
 }
 //------------------------------------------------------------------------------
 bool Settings::infoBarWindowed() {
-    return settings->settingsConf->value("infoBarWindowed", false).toBool();
+    return settingsConf->value("infoBarWindowed", false).toBool();
 }
 
 void Settings::setInfoBarWindowed(bool mode) {
-    settings->settingsConf->setValue("infoBarWindowed", mode);
+    settingsConf->setValue("infoBarWindowed", mode);
 }
 //------------------------------------------------------------------------------
 bool Settings::windowTitleExtendedInfo() {
-    return settings->settingsConf->value("windowTitleExtendedInfo", true).toBool();
+    return settingsConf->value("windowTitleExtendedInfo", true).toBool();
 }
 
 void Settings::setWindowTitleExtendedInfo(bool mode) {
-    settings->settingsConf->setValue("windowTitleExtendedInfo", mode);
+    settingsConf->setValue("windowTitleExtendedInfo", mode);
 }
 
 //------------------------------------------------------------------------------
 bool Settings::cursorAutohide() {
-    return settings->settingsConf->value("cursorAutohiding", true).toBool();
+    return settingsConf->value("cursorAutohiding", true).toBool();
 }
 
 void Settings::setCursorAutohide(bool mode) {
-    settings->settingsConf->setValue("cursorAutohiding", mode);
+    settingsConf->setValue("cursorAutohiding", mode);
 }
 //------------------------------------------------------------------------------
 bool Settings::firstRun() {
-    return settings->settingsConf->value("firstRun", true).toBool();
+    return settingsConf->value("firstRun", true).toBool();
 }
 
 void Settings::setFirstRun(bool mode) {
-    settings->settingsConf->setValue("firstRun", mode);
+    settingsConf->setValue("firstRun", mode);
 }
 //------------------------------------------------------------------------------
 bool Settings::showSaveOverlay() {
-    return settings->settingsConf->value("showSaveOverlay", true).toBool();
+    return settingsConf->value("showSaveOverlay", true).toBool();
 }
 
 void Settings::setShowSaveOverlay(bool mode) {
-    settings->settingsConf->setValue("showSaveOverlay", mode);
+    settingsConf->setValue("showSaveOverlay", mode);
 }
 //------------------------------------------------------------------------------
 bool Settings::confirmDelete() {
-    return settings->settingsConf->value("confirmDelete", true).toBool();
+    return settingsConf->value("confirmDelete", true).toBool();
 }
 
 void Settings::setConfirmDelete(bool mode) {
-    settings->settingsConf->setValue("confirmDelete", mode);
+    settingsConf->setValue("confirmDelete", mode);
 }
 //------------------------------------------------------------------------------
 bool Settings::confirmTrash() {
-    return settings->settingsConf->value("confirmTrash", true).toBool();
+    return settingsConf->value("confirmTrash", true).toBool();
 }
 
 void Settings::setConfirmTrash(bool mode) {
-    settings->settingsConf->setValue("confirmTrash", mode);
-}
-//------------------------------------------------------------------------------
-bool Settings::unloadThumbs() {
-    return settings->settingsConf->value("unloadThumbs", true).toBool();
-}
-
-void Settings::setUnloadThumbs(bool mode) {
-    settings->settingsConf->setValue("unloadThumbs", mode);
+    settingsConf->setValue("confirmTrash", mode);
 }
 //------------------------------------------------------------------------------
 float Settings::zoomStep() {
+    if (mZoomStepCacheValid) {
+        return mCachedZoomStep;
+    }
+    
     bool ok = false;
-    float value = settings->settingsConf->value("zoomStep", 0.2f).toFloat(&ok);
+    float value = settingsConf->value("zoomStep", 0.2f).toFloat(&ok);
     if(!ok)
-        return 0.2f;
+        value = 0.2f;
     value = qBound(0.01f, value, 0.5f);
+    
+    mCachedZoomStep = value;
+    mZoomStepCacheValid = true;
     return value;
 }
 
 void Settings::setZoomStep(float value) {
     value = qBound(0.01f, value, 0.5f);
-    settings->settingsConf->setValue("zoomStep", value);
+    settingsConf->setValue("zoomStep", value);
+    mZoomStepCacheValid = false;
 }
 //------------------------------------------------------------------------------
 float Settings::mouseScrollingSpeed() {
+    if (mMouseScrollingSpeedCacheValid) {
+        return mCachedMouseScrollingSpeed;
+    }
+    
     bool ok = false;
-    float value = settings->settingsConf->value("mouseScrollingSpeed", 1.0f).toFloat(&ok);
+    float value = settingsConf->value("mouseScrollingSpeed", 1.0f).toFloat(&ok);
     if(!ok)
-        return 1.0f;
+        value = 1.0f;
     value = qBound(0.5f, value, 2.0f);
+    
+    mCachedMouseScrollingSpeed = value;
+    mMouseScrollingSpeedCacheValid = true;
     return value;
 }
 
 void Settings::setMouseScrollingSpeed(float value) {
     value = qBound(0.5f, value, 2.0f);
-    settings->settingsConf->setValue("mouseScrollingSpeed", value);
+    settingsConf->setValue("mouseScrollingSpeed", value);
+    mMouseScrollingSpeedCacheValid = false;
 }
 //------------------------------------------------------------------------------
 void Settings::setZoomIndicatorMode(ZoomIndicatorMode mode) {
-    settings->settingsConf->setValue("zoomIndicatorMode", mode);
+    settingsConf->setValue("zoomIndicatorMode", mode);
+    mZoomIndicatorModeCacheValid = false;
 }
 
 ZoomIndicatorMode Settings::zoomIndicatorMode() {
-    int mode = settings->settingsConf->value("zoomIndicatorMode", 0).toInt();
+    if (mZoomIndicatorModeCacheValid) {
+        return mCachedZoomIndicatorMode;
+    }
+    
+    int mode = settingsConf->value("zoomIndicatorMode", 0).toInt();
     if(mode < 0 || mode > 2)
         mode = 0;
-    return static_cast<ZoomIndicatorMode>(mode);
+    
+    mCachedZoomIndicatorMode = static_cast<ZoomIndicatorMode>(mode);
+    mZoomIndicatorModeCacheValid = true;
+    return mCachedZoomIndicatorMode;
 }
 //------------------------------------------------------------------------------
 void Settings::setFocusPointIn1to1Mode(ImageFocusPoint mode) {
-    settings->settingsConf->setValue("focusPointIn1to1Mode", mode);
+    settingsConf->setValue("focusPointIn1to1Mode", mode);
+    mFocusPointIn1to1ModeCacheValid = false;
 }
 
 ImageFocusPoint Settings::focusPointIn1to1Mode() {
-    int mode = settings->settingsConf->value("focusPointIn1to1Mode", 1).toInt();
+    if (mFocusPointIn1to1ModeCacheValid) {
+        return mCachedFocusPointIn1to1Mode;
+    }
+    
+    int mode = settingsConf->value("focusPointIn1to1Mode", 1).toInt();
     if(mode < 0 || mode > 2)
         mode = 1;
-    return static_cast<ImageFocusPoint>(mode);
+    
+    mCachedFocusPointIn1to1Mode = static_cast<ImageFocusPoint>(mode);
+    mFocusPointIn1to1ModeCacheValid = true;
+    return mCachedFocusPointIn1to1Mode;
 }
 
 void Settings::setDefaultCropAction(DefaultCropAction mode) {
-    settings->settingsConf->setValue("defaultCropAction", mode);
+    settingsConf->setValue("defaultCropAction", mode);
+    mDefaultCropActionCacheValid = false;
 }
 
 DefaultCropAction Settings::defaultCropAction() {
-    int mode = settings->settingsConf->value("defaultCropAction", 0).toInt();
+    if (mDefaultCropActionCacheValid) {
+        return mCachedDefaultCropAction;
+    }
+    
+    int mode = settingsConf->value("defaultCropAction", 0).toInt();
     if(mode < 0 || mode > 1)
         mode = 0;
-    return static_cast<DefaultCropAction>(mode);
+    
+    mCachedDefaultCropAction = static_cast<DefaultCropAction>(mode);
+    mDefaultCropActionCacheValid = true;
+    return mCachedDefaultCropAction;
 }
 
 ImageScrolling Settings::imageScrolling() {
-    int mode = settings->settingsConf->value("imageScrolling", 1).toInt();
+    if (mImageScrollingCacheValid) {
+        return mCachedImageScrolling;
+    }
+    
+    int mode = settingsConf->value("imageScrolling", 1).toInt();
     if(mode < 0 || mode > 2)
         mode = 0;
-    return static_cast<ImageScrolling>(mode);
+    
+    mCachedImageScrolling = static_cast<ImageScrolling>(mode);
+    mImageScrollingCacheValid = true;
+    return mCachedImageScrolling;
 }
 
 void Settings::setImageScrolling(ImageScrolling mode) {
-    settings->settingsConf->setValue("imageScrolling", mode);
-}
-//------------------------------------------------------------------------------
-ViewMode Settings::defaultViewMode() {
-    int mode = settings->settingsConf->value("defaultViewMode", 0).toInt();
-    if(mode < 0 || mode > 1)
-        mode = 0;
-    return static_cast<ViewMode>(mode);
-}
-
-void Settings::setDefaultViewMode(ViewMode mode) {
-    settings->settingsConf->setValue("defaultViewMode", mode);
+    settingsConf->setValue("imageScrolling", mode);
+    mImageScrollingCacheValid = false;
 }
 //------------------------------------------------------------------------------
 FolderEndAction Settings::folderEndAction() {
-    int mode = settings->settingsConf->value("folderEndAction", 0).toInt();
+    if (mFolderEndActionCacheValid) {
+        return mCachedFolderEndAction;
+    }
+    
+    int mode = settingsConf->value("folderEndAction", 0).toInt();
     if(mode < 0 || mode > 2)
         mode = 0;
-    return static_cast<FolderEndAction>(mode);
+    
+    mCachedFolderEndAction = static_cast<FolderEndAction>(mode);
+    mFolderEndActionCacheValid = true;
+    return mCachedFolderEndAction;
 }
 
 void Settings::setFolderEndAction(FolderEndAction mode) {
-    settings->settingsConf->setValue("folderEndAction", mode);
+    settingsConf->setValue("folderEndAction", mode);
+    mFolderEndActionCacheValid = false;
 }
 //------------------------------------------------------------------------------
 bool Settings::printLandscape() {
@@ -1071,39 +1147,39 @@ QString Settings::lastPrinter() {
     return stateConf->value("lastPrinter", "").toString();
 }
 
-void Settings::setLastPrinter(QString name) {
+void Settings::setLastPrinter(const QString &name) {
     stateConf->setValue("lastPrinter", name);
 }
 //------------------------------------------------------------------------------
 bool Settings::jxlAnimation() {
-    return settings->settingsConf->value("jxlAnimation", false).toBool();
+    return settingsConf->value("jxlAnimation", false).toBool();
 }
 
 void Settings::setJxlAnimation(bool mode) {
-    settings->settingsConf->setValue("jxlAnimation", mode);
+    settingsConf->setValue("jxlAnimation", mode);
 }
 //------------------------------------------------------------------------------
 bool Settings::autoResizeWindow() {
-    return settings->settingsConf->value("autoResizeWindow", false).toBool();
+    return settingsConf->value("autoResizeWindow", false).toBool();
 }
 
 void Settings::setAutoResizeWindow(bool mode) {
-    settings->settingsConf->setValue("autoResizeWindow", mode);
+    settingsConf->setValue("autoResizeWindow", mode);
 }
 //------------------------------------------------------------------------------
 int Settings::autoResizeLimit() {
-    int limit = settings->settingsConf->value("autoResizeLimit", 90).toInt();
+    int limit = settingsConf->value("autoResizeLimit", 90).toInt();
     if(limit < 30 || limit > 100)
         limit = 90;
     return limit;
 }
 
 void Settings::setAutoResizeLimit(int percent) {
-    settings->settingsConf->setValue("autoResizeLimit", percent);
+    settingsConf->setValue("autoResizeLimit", percent);
 }
 //------------------------------------------------------------------------------
 int Settings::memoryAllocationLimit() {
-    int limit = settings->settingsConf->value("memoryAllocationLimit", 1024).toInt();
+    int limit = settingsConf->value("memoryAllocationLimit", 1024).toInt();
     if(limit < 512)
         limit = 512;
     else if(limit > 8192)
@@ -1112,31 +1188,31 @@ int Settings::memoryAllocationLimit() {
 }
 
 void Settings::setMemoryAllocationLimit(int limitMB) {
-    settings->settingsConf->setValue("memoryAllocationLimit", limitMB);
+    settingsConf->setValue("memoryAllocationLimit", limitMB);
 }
 //------------------------------------------------------------------------------
 bool Settings::panelCenterSelection() {
-    return settings->settingsConf->value("panelCenterSelection", false).toBool();
+    return settingsConf->value("panelCenterSelection", false).toBool();
 }
 
 void Settings::setPanelCenterSelection(bool mode) {
-    settings->settingsConf->setValue("panelCenterSelection", mode);
+    settingsConf->setValue("panelCenterSelection", mode);
 }
 //------------------------------------------------------------------------------
 QString Settings::language() {
     return settingsConf->value("language", "en_US").toString();
 }
 
-void Settings::setLanguage(QString lang) {
+void Settings::setLanguage(const QString &lang) {
     settingsConf->setValue("language", lang);
 }
 //------------------------------------------------------------------------------
 bool Settings::useFixedZoomLevels() {
-    return settings->settingsConf->value("useFixedZoomLevels", false).toBool();
+    return settingsConf->value("useFixedZoomLevels", false).toBool();
 }
 
 void Settings::setUseFixedZoomLevels(bool mode) {
-    settings->settingsConf->setValue("useFixedZoomLevels", mode);
+    settingsConf->setValue("useFixedZoomLevels", mode);
 }
 //------------------------------------------------------------------------------
 QString Settings::defaultZoomLevels() {
@@ -1146,54 +1222,47 @@ QString Settings::zoomLevels() {
     return settingsConf->value("fixedZoomLevels", defaultZoomLevels()).toString();
 }
 
-void Settings::setZoomLevels(QString levels) {
+void Settings::setZoomLevels(const QString &levels) {
     settingsConf->setValue("fixedZoomLevels", levels);
 }
 //------------------------------------------------------------------------------
 bool Settings::unlockMinZoom() {
-    return settings->settingsConf->value("unlockMinZoom", true).toBool();
+    return settingsConf->value("unlockMinZoom", true).toBool();
 }
 
 void Settings::setUnlockMinZoom(bool mode) {
-    settings->settingsConf->setValue("unlockMinZoom", mode);
+    settingsConf->setValue("unlockMinZoom", mode);
 }
 //------------------------------------------------------------------------------
 bool Settings::sortFolders() {
-    return settings->settingsConf->value("sortFolders", true).toBool();
+    return settingsConf->value("sortFolders", true).toBool();
 }
 
 void Settings::setSortFolders(bool mode) {
-    settings->settingsConf->setValue("sortFolders", mode);
+    settingsConf->setValue("sortFolders", mode);
 }
 //------------------------------------------------------------------------------
 bool Settings::trackpadDetection() {
-    return settings->settingsConf->value("trackpadDetection", true).toBool();
+    return settingsConf->value("trackpadDetection", true).toBool();
 }
 
 void Settings::setTrackpadDetection(bool mode) {
-    settings->settingsConf->setValue("trackpadDetection", mode);
+    settingsConf->setValue("trackpadDetection", mode);
 }
 //------------------------------------------------------------------------------
 bool Settings::clickableEdges() {
-    return settings->settingsConf->value("clickableEdges", false).toBool();
+    return settingsConf->value("clickableEdges", false).toBool();
 }
 
 void Settings::setClickableEdges(bool mode) {
-    settings->settingsConf->setValue("clickableEdges", mode);
+    settingsConf->setValue("clickableEdges", mode);
 }
 //------------------------------------------------------------------------------
 bool Settings::clickableEdgesVisible() {
-    return settings->settingsConf->value("clickableEdgesVisible", true).toBool();
+    return settingsConf->value("clickableEdgesVisible", true).toBool();
 }
 
 void Settings::setClickableEdgesVisible(bool mode) {
-    settings->settingsConf->setValue("clickableEdgesVisible", mode);
+    settingsConf->setValue("clickableEdgesVisible", mode);
 }
 //------------------------------------------------------------------------------
-bool Settings::showHiddenFiles() {
-    return settings->settingsConf->value("showHiddenFiles", false).toBool();
-}
-
-void Settings::setShowHiddenFiles(bool mode) {
-    settings->settingsConf->setValue("showHiddenFiles", mode);
-}

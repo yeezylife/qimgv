@@ -19,28 +19,31 @@ ImageInfoOverlay::ImageInfoOverlay(FloatingWidgetContainer *parent) :
 
 ImageInfoOverlay::~ImageInfoOverlay() {
     delete ui;
-    for(auto i = entries.count() - 1; i >= 0; i--)
-        delete entries.takeAt(i);
+    entries.clear();
 }
 
-void ImageInfoOverlay::setExifInfo(QMap<QString, QString> info) {
-    // remove/add entries
-    int entryCount = entries.count();
-    if(entryCount > info.count()) {
-        for(auto i = entryCount - 1; i >= info.count(); i--) {
-            ui->entryLayout->removeWidget(entries.last());
-            delete entries.takeLast();
-        }
-    } else if(entryCount < info.count()) {
-        for(auto i = entryCount; i < info.count(); i++) {
-            entries.append(new EntryInfoItem(this));
-            ui->entryLayout->addWidget(entries.last());
-        }
+void ImageInfoOverlay::setExifInfo(const QHash<QString, QString>& info) {
+    // existing widgets are owned by QWidget hierarchy; we keep pool to avoid frequent realloc
+    for (EntryInfoItem *entry : std::as_const(entries)) {
+        ui->entryLayout->removeWidget(entry);
+        entry->hide();
     }
-    QMap<QString, QString>::const_iterator i = info.constBegin();
-    int entryIdx = 0;
+
+    qsizetype entryCount = entries.count();
+    if(entryCount < info.count()) {
+        for(qsizetype i = entryCount; i < info.count(); i++) {
+            entries.append(new EntryInfoItem(this));
+        }
+        entryCount = entries.count();
+    }
+
+    QHash<QString, QString>::const_iterator i = info.constBegin();
+    qsizetype entryIdx = 0;
     while(i != info.constEnd()) {
-        entries.at(entryIdx)->setInfo(i.key(), i.value());
+        EntryInfoItem *item = entries.at(entryIdx);
+        item->setInfo(i.key(), i.value());
+        ui->entryLayout->addWidget(item);
+        item->show();
         ++i;
         ++entryIdx;
     }
@@ -48,18 +51,23 @@ void ImageInfoOverlay::setExifInfo(QMap<QString, QString> info) {
     // Hiding/showing entryStub causes flicker,
     // so we just remove it from layout and clear the text.
     // It's still there but basically not visible
-    if(entries.count()) {
+    if(info.count()) {
         ui->entryLayout->removeWidget(&entryStub);
         entryStub.setText("");
+        entryStub.hide();
     } else {
         ui->entryLayout->addWidget(&entryStub);
         entryStub.setText("<no metadata found>");
+        entryStub.show();
     }
 
     if(!isHidden() && entryCount != info.count()) {
-        // wait for layout change
-        qApp->processEvents();
-        // reposition
+        // ensure layout size is recalculated before reposition
+        if (ui->entryLayout) {
+            ui->entryLayout->invalidate();
+            ui->entryLayout->activate();
+        }
+        adjustSize();
         recalculateGeometry();
     }
 }

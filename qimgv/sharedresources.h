@@ -1,7 +1,8 @@
 #pragma once
 
 #include <QPixmap>
-#include <QDebug>
+#include <QtGlobal>
+#include <memory>
 
 enum ShrIcon {
     SHR_ICON_ERROR,
@@ -11,14 +12,19 @@ enum ShrIcon {
 class SharedResources
 {
 public:
-    SharedResources();
-    static SharedResources* getInstance();
-    ~SharedResources();
+    static SharedResources& getInstance() noexcept;
+    ~SharedResources() = default;
 
-    QPixmap *getPixmap(ShrIcon icon, qreal dpr);
+    QPixmap& getPixmap(ShrIcon icon, qreal dpr);
+    const QPixmap& getPixmap(ShrIcon icon, qreal dpr) const;
+
 private:
-    QPixmap *mLoadingIcon72 = nullptr;
-    QPixmap *mLoadingErrorIcon72 = nullptr;
+    SharedResources() = default;
+    Q_DISABLE_COPY(SharedResources)
+
+    mutable std::unique_ptr<QPixmap> mLoadingIcon72;
+    mutable std::unique_ptr<QPixmap> mLoadingErrorIcon72;
 };
 
-extern SharedResources *shrRes;
+// 全局引用（inline，不会触发静态初始化警告）
+inline SharedResources& shrRes = SharedResources::getInstance();

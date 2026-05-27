@@ -1,14 +1,12 @@
 #include "loaderrunnable.h"
 
-#include <QElapsedTimer>
-
-LoaderRunnable::LoaderRunnable(QString _path) : path(_path) {
+LoaderRunnable::LoaderRunnable(const QString& _path) 
+    : path(_path) 
+{
 }
 
 void LoaderRunnable::run() {
-    //QElapsedTimer t;
-    //t.start();
     auto image = ImageFactory::createImage(path);
-    //qDebug() << "L: " << t.elapsed();
-    emit finished(image, path);
+    // 🚀 优化：使用 std::move 减少 shared_ptr 引用计数的原子操作开销
+    emit finished(std::move(image), path);
 }

@@ -2,28 +2,25 @@
 
 #include <algorithm>
 #include <chrono>
-#include <iostream>
 #include <random>
 #include <vector>
-
-#include <QDebug>
-#include <QString>
 
 class Randomizer {
 public:
     Randomizer();
-    Randomizer(int _count);
+    Randomizer(size_t _count);
 
-    void setCount(int _count);
-    int next();
-    int prev();
+    void setCount(size_t _count);
+    size_t next();
+    size_t prev();
 
     void shuffle();
-    void print();
-    void setCurrent(int _current);
+    void setCurrent(size_t _current);
 private:
-    int currentIndex;
-    std::vector<int> vec;
+    size_t currentIndex;
+    std::vector<size_t> vec;
+    std::vector<size_t> indexMap;  // indexMap[value] = position in vec
+    std::mt19937 rng;
     void fill();
-    int indexOf(int n);
+    size_t indexOf(size_t item);
 };

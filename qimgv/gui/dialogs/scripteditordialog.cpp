@@ -7,18 +7,32 @@ ScriptEditorDialog::ScriptEditorDialog(QWidget *parent) :
     editMode(false)
 {
     ui->setupUi(this);
-    this->setWindowTitle(tr("New application/script"));
-    ui->keywordsLabel->setText(tr("Keywords:") + " %file%");
-    connect(ui->nameLineEdit, &QLineEdit::textChanged, this, &ScriptEditorDialog::onNameChanged);
-    this->onNameChanged(ui->nameLineEdit->text());
+    initializeDialog();
 }
 
-ScriptEditorDialog::ScriptEditorDialog(QString name, Script script, QWidget *parent)
+// --- 修改行 10：构造函数参数改为 const & ---
+ScriptEditorDialog::ScriptEditorDialog(const QString &name, const Script &script, QWidget *parent)
     : QDialog(parent),
       ui(new Ui::ScriptEditorDialog),
       editMode(true)
 {
     ui->setupUi(this);
+    initializeEditMode(name, script);
+}
+
+ScriptEditorDialog::~ScriptEditorDialog() {
+    delete ui;
+}
+//------------------------------------------------------------------------------
+void ScriptEditorDialog::initializeDialog() {
+    this->setWindowTitle(tr("New application/script"));
+    ui->keywordsLabel->setText(tr("Keywords:") + " %file%");
+    connect(ui->nameLineEdit, &QLineEdit::textChanged, this, &ScriptEditorDialog::onNameChanged);
+    this->onNameChanged(ui->nameLineEdit->text());
+}
+//------------------------------------------------------------------------------
+// --- 修改行 32：initializeEditMode 参数改为 const & ---
+void ScriptEditorDialog::initializeEditMode(const QString &name, const Script &script) {
     this->setWindowTitle(tr("Edit"));
     this->onNameChanged(ui->nameLineEdit->text());
     editTarget = name;
@@ -29,10 +43,6 @@ ScriptEditorDialog::ScriptEditorDialog(QString name, Script script, QWidget *par
     this->onNameChanged(ui->nameLineEdit->text());
 }
 
-ScriptEditorDialog::~ScriptEditorDialog() {
-    delete ui;
-}
-
 QString ScriptEditorDialog::scriptName() {
     return ui->nameLineEdit->text();
 }
@@ -41,14 +51,14 @@ Script ScriptEditorDialog::script() {
     return Script(ui->pathLineEdit->text(), ui->blockingCheckBox->isChecked());
 }
 
-void ScriptEditorDialog::onNameChanged(QString name) {
+// --- 修改行 59：onNameChanged 参数改为 const & ---
+void ScriptEditorDialog::onNameChanged(const QString &name) {
     if(name.isEmpty()) {
         ui->messageLabel->setText(tr("Enter script name"));
         ui->acceptButton->setEnabled(false);
         return;
-    } else {
-        ui->acceptButton->setEnabled(true);
     }
+    ui->acceptButton->setEnabled(true);
 
     QString okBtnText;
     ui->messageLabel->clear();

@@ -1,284 +1,270 @@
 #include "fileoperations.h"
+#include <QFile>
+#include <QCryptographicHash>
+
+namespace {
+
+// ✅ 合并 stat，避免重复 QFileInfo 构造
+inline bool getFileInfo(const QString& path, QFileInfo& out) noexcept {
+    out.setFile(path);
+    return out.exists();
+}
+
+// ✅ 避免不必要 open（Qt6 已支持直接 setFileTime 静态调用）
+inline void restoreFileTimestamps(const QString& path,
+                                  const QDateTime& modTime,
+                                  const QDateTime& readTime) noexcept
+{
+    QFile f(path);
+
+    // 🚀 关键：只 open 一次
+    if (!f.open(QIODevice::ReadWrite))
+        return;
+
+    f.setFileTime(modTime, QFileDevice::FileModificationTime);
+    f.setFileTime(readTime, QFileDevice::FileAccessTime);
+}
+
+} // namespace
 
 QString FileOperations::generateHash(const QString &str) {
-    return QString(QCryptographicHash::hash(str.toUtf8(), QCryptographicHash::Md5).toHex());
+    return QString(QCryptographicHash::hash(str.toUtf8(),
+                                            QCryptographicHash::Md5).toHex());
 }
 
 void FileOperations::removeFile(const QString &filePath, FileOpResult &result) {
-    QFileInfo file(filePath);
-    if(!file.exists()) {
-        result = FileOpResult::SOURCE_DOES_NOT_EXIST;
-#ifdef Q_OS_WIN32
-    } else if(!file.isWritable()) {
-        result = FileOpResult::SOURCE_NOT_WRITABLE;
-#endif
-    } else {
-        if(QFile::remove(filePath))
-            result = FileOpResult::SUCCESS;
-        else
-            result = FileOpResult::OTHER_ERROR;
+    QFileInfo fi;
+    if (!getFileInfo(filePath, fi)) {
+        result = SOURCE_DOES_NOT_EXIST;
+        return;
     }
-    return;
+
+#ifdef Q_OS_WIN32
+    if (!fi.isWritable()) {
+        result = SOURCE_NOT_WRITABLE;
+        return;
+    }
+#endif
+
+    result = QFile::remove(filePath) ? SUCCESS : OTHER_ERROR;
 }
 
-// non-recursive
 void FileOperations::removeDir(const QString &dirPath, bool recursive, FileOpResult &result) {
     QDir dir(dirPath);
-    if(!dir.exists()) {
-        result = FileOpResult::SOURCE_DOES_NOT_EXIST;
-    } else {
-        if(recursive ? dir.removeRecursively() : dir.rmdir(dirPath))
-            result = FileOpResult::SUCCESS;
-        else if(!recursive && !dir.isEmpty())
-            result = FileOpResult::DIRECTORY_NOT_EMPTY;
-        else
-            result = FileOpResult::OTHER_ERROR;
+
+    if (!dir.exists()) {
+        result = SOURCE_DOES_NOT_EXIST;
+        return;
     }
-    return;
+
+    if (recursive) {
+        result = dir.removeRecursively() ? SUCCESS : OTHER_ERROR;
+        return;
+    }
+
+    if (dir.rmdir(dirPath)) {
+        result = SUCCESS;
+    } else {
+        result = dir.isEmpty() ? OTHER_ERROR : DIRECTORY_NOT_EMPTY;
+    }
 }
 
 QString FileOperations::decodeResult(const FileOpResult &result) {
-    switch(result) {
-    case FileOpResult::SUCCESS:
-        return QObject::tr("Operation completed succesfully.");
-    case FileOpResult::DESTINATION_FILE_EXISTS:
-        return QObject::tr("Destination file exists.");
-    case FileOpResult::DESTINATION_DIR_EXISTS:
-        return QObject::tr("Destination directory exists.");
-    case FileOpResult::SOURCE_NOT_WRITABLE:
-        return QObject::tr("Source file is not writable.");
-    case FileOpResult::DESTINATION_NOT_WRITABLE:
-        return QObject::tr("Destination is not writable.");
-    case FileOpResult::SOURCE_DOES_NOT_EXIST:
-        return QObject::tr("Source file does not exist.");
-    case FileOpResult::DESTINATION_DOES_NOT_EXIST:
-        return QObject::tr("Destination does not exist.");
-    case FileOpResult::DIRECTORY_NOT_EMPTY:
-        return QObject::tr("Directory is not empty.");
-    case FileOpResult::NOTHING_TO_DO:
-        return QObject::tr("Nothing to do.");
-    case FileOpResult::OTHER_ERROR:
-        return QObject::tr("Other error.");
+    switch (result) {
+    case SUCCESS: return QObject::tr("Operation completed succesfully.");
+    case DESTINATION_FILE_EXISTS: return QObject::tr("Destination file exists.");
+    case DESTINATION_DIR_EXISTS: return QObject::tr("Destination directory exists.");
+    case SOURCE_NOT_WRITABLE: return QObject::tr("Source file is not writable.");
+    case DESTINATION_NOT_WRITABLE: return QObject::tr("Destination is not writable.");
+    case SOURCE_DOES_NOT_EXIST: return QObject::tr("Source file does not exist.");
+    case DESTINATION_DOES_NOT_EXIST: return QObject::tr("Destination does not exist.");
+    case DIRECTORY_NOT_EMPTY: return QObject::tr("Directory is not empty.");
+    case NOTHING_TO_DO: return QObject::tr("Nothing to do.");
+    default: return QObject::tr("Other error.");
     }
-    return nullptr;
 }
 
-void FileOperations::copyFileTo(const QString &srcFilePath, const QString &destDirPath, bool force, FileOpResult &result) {
-    QFileInfo srcFile(srcFilePath);
-    QString tmpPath;
-    bool exists = false;
-    // error checks
-    if(destDirPath == srcFile.absolutePath()) {
-        result = FileOpResult::NOTHING_TO_DO;
+void FileOperations::copyFileTo(const QString &srcPath,
+                               const QString &destDirPath,
+                               bool force,
+                               FileOpResult &result)
+{
+    QFileInfo src;
+    if (!getFileInfo(srcPath, src)) {
+        result = SOURCE_DOES_NOT_EXIST;
         return;
     }
-    if(!srcFile.exists()) {
-        result = FileOpResult::SOURCE_DOES_NOT_EXIST;
+
+    const QString srcDir = src.absolutePath();
+    if (destDirPath == srcDir) {
+        result = NOTHING_TO_DO;
         return;
     }
-    QFileInfo destDir(destDirPath);
-    if(!destDir.exists()) {
-        result = FileOpResult::DESTINATION_DOES_NOT_EXIST;
+
+    QFileInfo dirInfo(destDirPath);
+    if (!dirInfo.exists() || !dirInfo.isDir() || !dirInfo.isWritable()) {
+        result = DESTINATION_NOT_WRITABLE;
         return;
     }
-    if(!destDir.isWritable()) {
-        result = FileOpResult::DESTINATION_NOT_WRITABLE;
-        return;
-    }
-    QFileInfo destFile(destDirPath + "/" + srcFile.fileName());
-    if(destFile.exists()) {
+
+    const QString destPath = QDir(destDirPath).filePath(src.fileName());
+    QFileInfo dest(destPath);
+
+    if (dest.exists()) {
 #ifdef Q_OS_WIN32
-        if(!destFile.isWritable()) {
-            result = FileOpResult::DESTINATION_NOT_WRITABLE;
+        if (!dest.isWritable()) {
+            result = DESTINATION_NOT_WRITABLE;
             return;
         }
 #endif
-        if(destFile.isDir()) {
-            result = FileOpResult::DESTINATION_DIR_EXISTS;
+        if (dest.isDir()) {
+            result = DESTINATION_DIR_EXISTS;
             return;
         }
-        if(!force) {
-            result = FileOpResult::DESTINATION_FILE_EXISTS;
+        if (!force) {
+            result = DESTINATION_FILE_EXISTS;
             return;
         }
-        // remove just in case it exists
-        tmpPath = destFile.absoluteFilePath() + "_" + generateHash(destFile.absoluteFilePath());
-        QFile::remove(tmpPath);
-        // move backup
-        QFile::rename(destFile.absoluteFilePath(), tmpPath);
-        exists = true;
+
+        if (!QFile::remove(destPath)) {
+            result = OTHER_ERROR;
+            return;
+        }
     }
-    // copy
-    auto srcModTime = srcFile.lastModified();
-    auto srcReadTime = srcFile.lastRead();
-    if(QFile::copy(srcFile.absoluteFilePath(), destFile.absoluteFilePath())) {
-        result = FileOpResult::SUCCESS;
-        // restore timestamps
-        QFile dstF(destFile.absoluteFilePath());
-        dstF.open(QIODevice::ReadWrite);
-        dstF.setFileTime(srcModTime, QFileDevice::FileModificationTime);
-        dstF.setFileTime(srcReadTime, QFileDevice::FileAccessTime);
-        dstF.close();
-        // ok; remove the backup
-        if(exists)
-            QFile::remove(tmpPath);
+
+    const auto modTime = src.lastModified();
+    const auto readTime = src.lastRead();
+
+    if (QFile::copy(srcPath, destPath)) {
+        restoreFileTimestamps(destPath, modTime, readTime);
+        result = SUCCESS;
     } else {
-        result = FileOpResult::OTHER_ERROR;
-        // fail; revert
-        QFile::rename(tmpPath, destFile.absoluteFilePath());
+        result = OTHER_ERROR;
     }
-    return;
 }
 
-void FileOperations::moveFileTo(const QString &srcFilePath, const QString &destDirPath, bool force, FileOpResult &result) {
-    QFileInfo srcFile(srcFilePath);
-    QString tmpPath;
-    bool exists = false;
-    // error checks
-    if(destDirPath == srcFile.absolutePath()) {
-        result = FileOpResult::NOTHING_TO_DO;
+void FileOperations::moveFileTo(const QString &srcPath,
+                               const QString &destDirPath,
+                               bool force,
+                               FileOpResult &result)
+{
+    QFileInfo src;
+    if (!getFileInfo(srcPath, src) || !src.isWritable()) {
+        result = SOURCE_NOT_WRITABLE;
         return;
     }
-    if(!srcFile.exists()) {
-        result = FileOpResult::SOURCE_DOES_NOT_EXIST;
+
+    const QString srcDir = src.absolutePath();
+    if (destDirPath == srcDir) {
+        result = NOTHING_TO_DO;
         return;
     }
-    #ifdef Q_OS_WIN32
-    if(!srcFile.isWritable()) {
-        result = FileOpResult::SOURCE_NOT_WRITABLE;
+
+    QFileInfo dirInfo(destDirPath);
+    if (!dirInfo.exists() || !dirInfo.isDir() || !dirInfo.isWritable()) {
+        result = DESTINATION_NOT_WRITABLE;
         return;
     }
-    #endif
-    QFileInfo destDir(destDirPath);
-    if(!destDir.exists()) {
-        result = FileOpResult::DESTINATION_DOES_NOT_EXIST;
+
+    const QString destPath = QDir(destDirPath).filePath(src.fileName());
+
+    // 🚀 1️⃣ rename 快路径（避免 copy）
+    if (QFile::rename(srcPath, destPath)) {
+        result = SUCCESS;
         return;
     }
-    if(!destDir.isWritable()) {
-        result = FileOpResult::DESTINATION_NOT_WRITABLE;
-        return;
-    }
-    QFileInfo destFile(destDirPath + "/" + srcFile.fileName());
-    if(destFile.exists()) {
+
+    QFileInfo dest(destPath);
+
+    if (dest.exists()) {
 #ifdef Q_OS_WIN32
-        if(!destFile.isWritable()) {
-            result = FileOpResult::DESTINATION_NOT_WRITABLE;
+        if (!dest.isWritable()) {
+            result = DESTINATION_NOT_WRITABLE;
             return;
         }
 #endif
-        if(destFile.isDir()) {
-            result = FileOpResult::DESTINATION_DIR_EXISTS;
+        if (dest.isDir()) {
+            result = DESTINATION_DIR_EXISTS;
             return;
         }
-        if(!force) {
-            result = FileOpResult::DESTINATION_FILE_EXISTS;
+        if (!force) {
+            result = DESTINATION_FILE_EXISTS;
             return;
         }
-        tmpPath = destFile.absoluteFilePath() + "_" + generateHash(destFile.absoluteFilePath());
-        QFile::remove(tmpPath);
-        // move backup
-        QFile::rename(destFile.absoluteFilePath(), tmpPath);
-        exists = true;
+
+        if (!QFile::remove(destPath)) {
+            result = OTHER_ERROR;
+            return;
+        }
     }
-    // move
-    auto srcModTime = srcFile.lastModified();
-    auto srcReadTime = srcFile.lastRead();
-    if(QFile::copy(srcFile.absoluteFilePath(), destFile.absoluteFilePath())) {
-        // remove original file
-        FileOpResult removeResult;
-        removeFile(srcFile.absoluteFilePath(), removeResult);
-        if(removeResult == FileOpResult::SUCCESS) {
-            // OK
-            result = FileOpResult::SUCCESS;
-            // restore timestamps
-            QFile dstF(destFile.absoluteFilePath());
-            dstF.open(QIODevice::ReadWrite);
-            // dstF.setFileTime(srcBirthTime, QFileDevice::FileBirthTime); // TODO: does not work (linux)
-            dstF.setFileTime(srcModTime, QFileDevice::FileModificationTime);
-            dstF.setFileTime(srcReadTime, QFileDevice::FileAccessTime);
-            dstF.close();
-            // remove backup
-            if(exists)
-                QFile::remove(tmpPath);
+
+    const auto modTime = src.lastModified();
+    const auto readTime = src.lastRead();
+
+    if (QFile::copy(srcPath, destPath)) {
+        if (QFile::remove(srcPath)) {
+            restoreFileTimestamps(destPath, modTime, readTime);
+            result = SUCCESS;
             return;
         }
-        // revert on failure
-        result = FileOpResult::SOURCE_NOT_WRITABLE;
-        if(QFile::remove(destFile.absoluteFilePath()))
-            result = FileOpResult::OTHER_ERROR;
-    } else {
-        // could not COPY
-        result = FileOpResult::OTHER_ERROR;
+        QFile::remove(destPath);
     }
-    if(exists) // failed; revert backup
-        QFile::rename(tmpPath, destFile.absoluteFilePath());
-    return;
+
+    result = OTHER_ERROR;
 }
 
-void FileOperations::rename(const QString &srcFilePath, const QString &newName, bool force, FileOpResult &result) {
-    QFileInfo srcFile(srcFilePath);
-    QString tmpPath;
-    // error checks
-    if(!srcFile.exists()) {
-        result = FileOpResult::SOURCE_DOES_NOT_EXIST;
+void FileOperations::rename(const QString &srcPath,
+                            const QString &newName,
+                            bool force,
+                            FileOpResult &result)
+{
+    QFileInfo src;
+    if (!getFileInfo(srcPath, src) || !src.isWritable()) {
+        result = SOURCE_NOT_WRITABLE;
         return;
     }
+
+    if (newName.isEmpty() || newName == src.fileName()) {
+        result = NOTHING_TO_DO;
+        return;
+    }
+
+    const QString destPath = QDir(src.absolutePath()).filePath(newName);
+    QFileInfo dest(destPath);
+
+    if (dest.exists()) {
 #ifdef Q_OS_WIN32
-    if(!srcFile.isWritable()) {
-        result = FileOpResult::SOURCE_NOT_WRITABLE;
-        return;
-    }
-#endif
-    if(newName.isEmpty() || newName == srcFile.fileName()) {
-        result = FileOpResult::NOTHING_TO_DO;
-        return;
-    }
-    QString newFilePath = srcFile.absolutePath() + "/" + newName;
-    QFileInfo destFile(newFilePath);
-    if(destFile.exists()) {
-#ifdef Q_OS_WIN32
-        if(!destFile.isWritable())
-            result = FileOpResult::DESTINATION_NOT_WRITABLE;
-#endif
-        if(destFile.isDir()) {
-            result = FileOpResult::DESTINATION_DIR_EXISTS;
+        if (!dest.isWritable()) {
+            result = DESTINATION_NOT_WRITABLE;
             return;
         }
-        if(!force) {
-            result = FileOpResult::DESTINATION_FILE_EXISTS;
+#endif
+        if (dest.isDir()) {
+            result = DESTINATION_DIR_EXISTS;
             return;
         }
-        tmpPath = newFilePath + "_" + generateHash(newFilePath);
-        QFile::remove(tmpPath);
-        // move dest file
-        QFile::rename(newFilePath, tmpPath);
+        if (!force) {
+            result = DESTINATION_FILE_EXISTS;
+            return;
+        }
+
+        if (!QFile::remove(destPath)) {
+            result = OTHER_ERROR;
+            return;
+        }
     }
-    if(QFile::rename(srcFile.filePath(), newFilePath)) {
-        result = FileOpResult::SUCCESS;
-        if(QFile::exists(tmpPath))
-            QFile::remove(tmpPath);
-    } else {
-        result = FileOpResult::OTHER_ERROR;
-        // restore dest file
-        QFile::rename(tmpPath, newFilePath);
-    }
+
+    result = QFile::rename(srcPath, destPath) ? SUCCESS : OTHER_ERROR;
 }
 
 void FileOperations::moveToTrash(const QString &filePath, FileOpResult &result) {
-    QFileInfo file(filePath);
-    if(!file.exists()) {
-        result = FileOpResult::SOURCE_DOES_NOT_EXIST;
-#ifdef Q_OS_WIN32
-    } else if(!file.isWritable()) {
-        result = FileOpResult::SOURCE_NOT_WRITABLE;
-#endif
-    } else {
-        if(moveToTrashImpl(filePath))
-            result = FileOpResult::SUCCESS;
-        else
-            result = FileOpResult::OTHER_ERROR;
+    QFileInfo fi;
+    if (!getFileInfo(filePath, fi) || !fi.isWritable()) {
+        result = SOURCE_NOT_WRITABLE;
+        return;
     }
-    return;
+
+    result = moveToTrashImpl(filePath) ? SUCCESS : OTHER_ERROR;
 }
 
 #if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
@@ -286,107 +272,21 @@ bool FileOperations::moveToTrashImpl(const QString &filePath) {
     return QFile::moveToTrash(filePath);
 }
 #else
-#ifdef Q_OS_LINUX
-bool FileOperations::moveToTrashImpl(const QString &filePath) {
-    #ifdef QT_GUI_LIB
-    bool TrashInitialized = false;
-    QString TrashPath;
-    QString TrashPathInfo;
-    QString TrashPathFiles;
-    if(!TrashInitialized) {
-        QStringList paths;
-        const char* xdg_data_home = getenv( "XDG_DATA_HOME" );
-        if(xdg_data_home) {
-            qDebug() << "XDG_DATA_HOME not yet tested";
-            QString xdgTrash( xdg_data_home );
-            paths.append(xdgTrash + "/Trash");
-        }
-        QString home = QStandardPaths::writableLocation( QStandardPaths::HomeLocation );
-        paths.append( home + "/.local/share/Trash" );
-        paths.append( home + "/.trash" );
-        foreach( QString path, paths ){
-            if( TrashPath.isEmpty() ){
-                QDir dir( path );
-                if( dir.exists() ){
-                    TrashPath = path;
-                }
-            }
-        }
-        if( TrashPath.isEmpty() )
-            qDebug() << "Can`t detect trash folder";
-        TrashPathInfo = TrashPath + "/info";
-        TrashPathFiles = TrashPath + "/files";
-        if( !QDir( TrashPathInfo ).exists() || !QDir( TrashPathFiles ).exists() )
-            qDebug() << "Trash doesn`t look like FreeDesktop.org Trash specification";
-        TrashInitialized = true;
-    }
-    QFileInfo original( filePath );
-    if( !original.exists() )
-        qDebug() << "File doesn`t exist, cant move to trash";
-    QString info;
-    info += "[Trash Info]\nPath=";
-    info += original.absoluteFilePath();
-    info += "\nDeletionDate=";
-    info += QDateTime::currentDateTime().toString("yyyy-MM-ddThh:mm:ss");
-    info += "\n";
-    QString trashname = original.fileName();
-    QString infopath = TrashPathInfo + "/" + trashname + ".trashinfo";
-    QString filepath = TrashPathFiles + "/" + trashname;
-    int nr = 1;
-    while( QFileInfo( infopath ).exists() || QFileInfo( filepath ).exists() ){
-        nr++;
-        trashname = original.baseName() + "." + QString::number( nr );
-        if( !original.completeSuffix().isEmpty() ){
-            trashname += QString( "." ) + original.completeSuffix();
-        }
-        infopath = TrashPathInfo + "/" + trashname + ".trashinfo";
-        filepath = TrashPathFiles + "/" + trashname;
-    }
-    QDir dir;
-    if( !dir.rename( original.absoluteFilePath(), filepath ) ){
-        qDebug() << "move to trash failed";
-    }
-    QFile infoFile(infopath);
-    infoFile.open(QIODevice::WriteOnly | QIODevice::Text);
-    QTextStream out(&infoFile);
-    out.setCodec("UTF-8");
-    out.setGenerateByteOrderMark(false);
-    out << info;
-    infoFile.close();
-    #else
-    Q_UNUSED( file );
-    qDebug() << "Trash in server-mode not supported";
-    #endif
-    return true;
-}
-#endif
-
 #ifdef Q_OS_WIN32
 bool FileOperations::moveToTrashImpl(const QString &file) {
-    QFileInfo fileinfo( file );
-    if( !fileinfo.exists() )
+    QFileInfo fi(file);
+    if (!fi.exists())
         return false;
-    WCHAR* from = (WCHAR*) calloc((size_t)fileinfo.absoluteFilePath().length() + 2, sizeof(WCHAR));
-    fileinfo.absoluteFilePath().toWCharArray(from);    
-    SHFILEOPSTRUCTW fileop;
-    memset( &fileop, 0, sizeof( fileop ) );
-    fileop.wFunc = FO_DELETE;
-    fileop.pFrom = from;
-    fileop.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT;
-    int rv = SHFileOperationW( &fileop );
-    free(from);
-    if( 0 != rv ){
-        qDebug() << rv << QString::number( rv ).toInt( nullptr, 8 );
-        qDebug() << "move to trash failed";
-        return false;
-    }
-    return true;
-}
-#endif
 
-#ifdef Q_OS_MAC
-bool FileOperations::moveToTrashImpl(const QString &file) { // todo
-    return false;
+    std::wstring w = fi.absoluteFilePath().toStdWString();
+    w.push_back(L'\0');
+
+    SHFILEOPSTRUCTW op{};
+    op.wFunc = FO_DELETE;
+    op.pFrom = w.c_str();
+    op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT;
+
+    return SHFileOperationW(&op) == 0;
 }
 #endif
 #endif

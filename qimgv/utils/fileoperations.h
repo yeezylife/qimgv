@@ -1,16 +1,13 @@
 #pragma once
 
-#include <QCryptographicHash>
-#include <QDebug>
 #include <QString>
 #include <QFileInfo>
 #include <QDir>
 #include <QDateTime>
-#include <QStandardPaths>
 #include <QtGlobal>
 
 #ifdef Q_OS_WIN32
-#include "windows.h"
+#include <windows.h>
 #endif
 
 enum FileOpResult {
@@ -22,7 +19,7 @@ enum FileOpResult {
     SOURCE_DOES_NOT_EXIST,
     DESTINATION_DOES_NOT_EXIST,
     DIRECTORY_NOT_EMPTY,
-    NOTHING_TO_DO, // todo: maybe just return SUCCESS?
+    NOTHING_TO_DO,
     OTHER_ERROR
 };
 

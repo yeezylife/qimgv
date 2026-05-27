@@ -16,12 +16,6 @@ find_package(Qt${QT_VERSION_MAJOR} COMPONENTS LinguistTools)
 # 3. Translate it with Qt Linguist
 set(TS_FILES
     "zh_CN.ts"
-    "uk_UA.ts"
-    "es_ES.ts"
-    "de_DE.ts"
-    "fr_FR.ts"
-    "tr_TR.ts"
-    "ja_JP.ts"
 )
 list(TRANSFORM TS_FILES PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/res/translations/)
 set_source_files_properties(${TS_FILES} PROPERTIES OUTPUT_LOCATION ${PROJECT_BINARY_DIR}/qimgv/translations)
@@ -67,7 +61,7 @@ if(OPENCV_SUPPORT)
 endif()
 
 # C++ STANDARD
-target_compile_features(qimgv PRIVATE cxx_std_17)
+target_compile_features(qimgv PRIVATE cxx_std_23)
 set_target_properties(qimgv PROPERTIES CXX_EXTENSIONS OFF)
 
 # LINK STUFF
@@ -77,10 +71,6 @@ if(QT_VERSION_MAJOR GREATER_EQUAL 6)
 endif()
 
 # OPTION DEFINITIONS, LINKING
-if(EXIV2)
-    target_link_libraries(qimgv PRIVATE PkgConfig::Exiv2)
-    target_compile_definitions(qimgv PRIVATE USE_EXIV2)
-endif()
 if(KDE_SUPPORT)
     target_link_libraries(qimgv PRIVATE KF6::WindowSystem)
     target_compile_definitions(qimgv PRIVATE USE_KDE_BLUR)

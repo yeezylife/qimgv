@@ -1,5 +1,6 @@
 #include "copyoverlay.h"
 #include "ui_copyoverlay.h"
+#include <QSet>
 
 CopyOverlay::CopyOverlay(FloatingWidgetContainer *parent) :
     OverlayWidget(parent),
@@ -69,7 +70,10 @@ void CopyOverlay::removePathWidgets() {
 
 void CopyOverlay::createPathWidgets() {
     removePathWidgets();
-    int count = (paths.length() > maxPathCount) ? maxPathCount : paths.length();
+
+    // 修复 narrowing conversion
+    int count = std::min(static_cast<int>(paths.length()), maxPathCount);
+
     for(int i = 0; i < count; i++) {
         PathSelectorMenuItem *item = new PathSelectorMenuItem(this);
         item->setDirectory(paths.at(i));
@@ -85,7 +89,7 @@ void CopyOverlay::createShortcuts() {
         shortcuts.insert(QString::number(i + 1), i);
 }
 
-void CopyOverlay::requestFileOperation(QString path) {
+void CopyOverlay::requestFileOperation(const QString &path) {
     if(mode == OVERLAY_COPY)
         emit copyRequested(path);
     else
@@ -106,14 +110,12 @@ void CopyOverlay::readSettings() {
 // we remove duplicate directories
 void CopyOverlay::saveSettings() {
     paths.clear();
-    QStringList temp;
-    for(int i = 0; i< pathWidgets.count(); i++) {
+    QSet<QString> seen;
+    for(int i = 0; i < pathWidgets.count(); i++) {
         QString path = pathWidgets.at(i)->path();
-        if (!path.isEmpty()) {
-            if (!temp.contains(path)) {
-                temp << path;
-                paths << pathWidgets.at(i)->directory();
-            }
+        if (!path.isEmpty() && !seen.contains(path)) {
+            seen.insert(path);
+            paths << pathWidgets.at(i)->directory();
         }
     }
     settings->setSavedPaths(paths);
@@ -133,27 +135,25 @@ void CopyOverlay::createDefaultPaths() {
             }
             if(mfi.isFile()) {
                 continue;
-            } 
-            else {
-                if(mfi.fileName() == "."  
-                || mfi.fileName() ==  ".."
-                // hide directory
-                || mfi.fileName()[0] ==  '.' 
-                // windows system directory
-                || mfi.fileName() ==  "3D Objects"
-                || mfi.fileName() ==  "Contacts"
-                || mfi.fileName() ==  "Favorites"
-                || mfi.fileName() ==  "Links"
-                || mfi.fileName() ==  "Saved Games"
-                || mfi.fileName() ==  "Searches"
-                ) {
-                    continue;
-                }
-                QString qpath(home + "/" + mfi.fileName());
-                QFileInfo qinfo(qpath);
-                if (qinfo.permission(QFile::WriteUser | QFile::ReadGroup)) {
-                    paths << qpath;
-                }
+            }
+            if(mfi.fileName() == "."  
+            || mfi.fileName() ==  ".."
+            // hide directory
+            || mfi.fileName()[0] ==  '.' 
+            // windows system directory
+            || mfi.fileName() ==  "3D Objects"
+            || mfi.fileName() ==  "Contacts"
+            || mfi.fileName() ==  "Favorites"
+            || mfi.fileName() ==  "Links"
+            || mfi.fileName() ==  "Saved Games"
+            || mfi.fileName() ==  "Searches"
+            ) {
+                continue;
+            }
+            QString qpath(home + "/" + mfi.fileName());
+            QFileInfo qinfo(qpath);
+            if (qinfo.permission(QFile::WriteUser | QFile::ReadGroup)) {
+                paths << qpath;
             }
         }
     }

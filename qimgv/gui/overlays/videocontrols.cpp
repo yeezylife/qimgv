@@ -44,45 +44,36 @@ void VideoControls::setMode(PlaybackMode _mode) {
     ui->muteButton->setVisible( (mode == PLAYBACK_VIDEO) );
 }
 
-void VideoControls::setPlaybackDuration(int duration) {
-    QString durationStr;
+// helper used by duration/position setters
+static QString formatSeconds(int value, PlaybackMode mode, bool forPosition=false) {
     if(mode == PLAYBACK_VIDEO) {
-        int _time = duration;
-        int hours = _time / 3600;
-        _time -= hours * 3600;
-        int minutes = _time / 60;
-        int seconds = _time - minutes * 60;
-        durationStr = QString("%1").arg(minutes, 2, 10, QChar('0')) + ":" +
-                      QString("%1").arg(seconds, 2, 10, QChar('0'));
+        int hours = value / 3600;
+        int minutes = (value % 3600) / 60;
+        int seconds = value % 60;
+
         if(hours)
-            durationStr.prepend(QString("%1").arg(hours, 2, 10, QChar('0')) + ":");
-    } else {
-        durationStr = QString::number(duration);
+            return QString::asprintf("%02d:%02d:%02d", hours, minutes, seconds);
+
+        return QString::asprintf("%02d:%02d", minutes, seconds);
     }
+
+    return forPosition
+        ? QString::number(value + 1)
+        : QString::number(value);
+}
+
+void VideoControls::setPlaybackDuration(int duration) {
+    QString durationStr = formatSeconds(duration, mode, false);
     ui->seekBar->setRange(0, duration - 1);
     ui->durationLabel->setText(durationStr);
-    ui->positionLabel->setText(durationStr);
-    recalculateGeometry();
+    // positionLabel will be set empty here, avoid redundant setText/recalculate
     ui->positionLabel->setText("");
 }
 
 void VideoControls::setPlaybackPosition(int position) {
     if(position == lastPosition)
         return;
-    QString positionStr;
-    if(mode == PLAYBACK_VIDEO) {
-        int _time = position;
-        int hours = _time / 3600;
-        _time -= hours * 3600;
-        int minutes = _time / 60;
-        int seconds = _time - minutes * 60;
-        positionStr = QString("%1").arg(minutes, 2, 10, QChar('0')) + ":" +
-                      QString("%1").arg(seconds, 2, 10, QChar('0'));
-        if(hours)
-            positionStr.prepend(QString("%1").arg(hours, 2, 10, QChar('0')) + ":");
-    } else {
-        positionStr = QString::number(position + 1);
-    }
+    QString positionStr = formatSeconds(position, mode, true);
     ui->positionLabel->setText(positionStr);
     ui->seekBar->blockSignals(true);
     ui->seekBar->setValue(position);

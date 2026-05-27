@@ -1,7 +1,10 @@
 #include "floatingwidget.h"
 
-FloatingWidget::FloatingWidget(FloatingWidgetContainer *parent) : QWidget(parent), mAcceptKeyboardFocus(false) {
-    this->setAccessibleName("OverlayWidget");
+FloatingWidget::FloatingWidget(FloatingWidgetContainer *parent)
+    : QWidget(parent)
+    , mAcceptKeyboardFocus(false)
+{
+    setAccessibleName("OverlayWidget");
     connect(parent, &FloatingWidgetContainer::resized, this, &FloatingWidget::onContainerResized);
     hide();
 }
@@ -10,8 +13,8 @@ QSize FloatingWidget::containerSize() {
     return container;
 }
 
-void FloatingWidget::setContainerSize(QSize container) {
-    this->container = container;
+void FloatingWidget::setContainerSize(QSize newContainer) {
+    container = newContainer;
     recalculateGeometry();
 }
 
@@ -29,8 +32,8 @@ void FloatingWidget::paintEvent(QPaintEvent *event) {
 
 bool FloatingWidget::acceptKeyboardFocus() const {
     return mAcceptKeyboardFocus;
-
 }
+
 void FloatingWidget::setAcceptKeyboardFocus(bool mode) {
     mAcceptKeyboardFocus = mode;
 }
@@ -52,6 +55,6 @@ void FloatingWidget::wheelEvent(QWheelEvent *event) {
 
 void FloatingWidget::hide() {
     QWidget::hide();
-    if(this->hasFocus() || isAncestorOf(qApp->focusWidget()))
+    if(hasFocus() || isAncestorOf(qApp->focusWidget()))
         parentWidget()->setFocus();
 }

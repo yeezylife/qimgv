@@ -1,26 +1,28 @@
 #pragma once
-
-#include <QApplication>
-#include <QObject>
-#include <QWidget>
 #include <QHBoxLayout>
-#include <QMessageBox>
-#include <QFileDialog>
-#include <QMimeData>
-#include <QImageWriter>
-#include <QWindow>
-
-#if QT_VERSION < QT_VERSION_CHECK(5, 14, 0)
-#include <QDesktopWidget>
-#endif
-
+#include <QTimer>
+#include <QHash>
+#include <QSize>
+#include <QString>
+#include <QMouseEvent>
+#include <QPaintEvent>
+#include <QCloseEvent>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QResizeEvent>
+#include <QShowEvent>
+#include <QKeyEvent>
+#include <QWheelEvent>
+#include <QEvent>
+#include <QPixmap>
+#include <QMovie>
+#include <QPointer>
 #include "gui/customwidgets/floatingwidgetcontainer.h"
 #include "gui/viewers/viewerwidget.h"
 #include "gui/overlays/controlsoverlay.h"
 #include "gui/overlays/fullscreeninfooverlayproxy.h"
 #include "gui/overlays/floatingmessageproxy.h"
 #include "gui/overlays/saveconfirmoverlay.h"
-#include "gui/panels/mainpanel/thumbnailstrip.h"
 #include "gui/panels/sidepanel/sidepanel.h"
 #include "gui/panels/croppanel/croppanel.h"
 #include "gui/overlays/cropoverlay.h"
@@ -35,25 +37,23 @@
 #include "settings.h"
 #include "gui/dialogs/settingsdialog.h"
 #include "gui/viewers/documentwidget.h"
-#include "gui/folderview/folderviewproxy.h"
 #include "gui/panels/infobar/infobarproxy.h"
-
 #ifdef USE_KDE_BLUR
 #include <KWindowEffects>
 #endif
 
 struct CurrentInfo {
-    int index;
-    int fileCount;
+    int index = 0;
+    int fileCount = 0;
     QString fileName;
     QString filePath;
     QString directoryName;
     QString directoryPath;
     QSize imageSize;
-    qint64 fileSize;
-    bool slideshow;
-    bool shuffle;
-    bool edited;
+    qint64 fileSize = 0;
+    bool slideshow = false;
+    bool shuffle = false;
+    bool edited = false;
 };
 
 enum ActiveSidePanel {
@@ -67,54 +67,45 @@ class MW : public FloatingWidgetContainer
 public:
     explicit MW(QWidget *parent = nullptr);
     bool isCropPanelActive();
-    void onScalingFinished(std::unique_ptr<QPixmap>scaled);
-    void showImage(std::unique_ptr<QPixmap> pixmap);
-    void showAnimation(std::shared_ptr<QMovie> movie);
-    void showVideo(QString file);
+    void onScalingFinished(const QPixmap& scaled);
+    void showImage(const QPixmap& pixmap);
+    void showAnimation(const std::shared_ptr<QMovie>& movie);
+    void showVideo(QString&& file);
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+    void setCurrentInfo(int fileIndex, int fileCount, const QString& filePath, const QString& fileName, QSize imageSize, qint64 fileSize, bool slideshow, bool shuffle, bool edited);
+    void setExifInfo(const QHash<QString, QString> &info);
 
-    void setCurrentInfo(int fileIndex, int fileCount, QString filePath, QString fileName, QSize imageSize, qint64 fileSize, bool slideshow, bool shuffle, bool edited);
-    void setExifInfo(QMap<QString, QString>);
-    std::shared_ptr<FolderViewProxy> getFolderView();
-    std::shared_ptr<ThumbnailStripProxy> getThumbnailPanel();
-
-    ViewMode currentViewMode();
-
-    bool showConfirmation(QString title, QString msg);
-    DialogResult fileReplaceDialog(QString source, QString target, FileReplaceMode mode, bool multiple);
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+    bool showConfirmation(const QString& title, const QString& msg);
+    DialogResult fileReplaceDialog(const QString &source, const QString &target, FileReplaceMode mode, bool multiple);
 
 private:
-    std::shared_ptr<ViewerWidget> viewerWidget;
-    QHBoxLayout layout;
+    ViewerWidget *viewerWidget = nullptr;
+    QHBoxLayout *layout;
     QTimer windowGeometryChangeTimer;
-    int currentDisplay;
-
-    bool cropPanelActive, showInfoBarFullscreen, showInfoBarWindowed, maximized;
-    std::shared_ptr<DocumentWidget> docWidget;
-    std::shared_ptr<FolderViewProxy> folderView;
-    std::shared_ptr<CentralWidget> centralWidget;
-    ActiveSidePanel activeSidePanel;
-    SidePanel *sidePanel;
-    CropPanel *cropPanel;
-    CropOverlay *cropOverlay;
-    SaveConfirmOverlay *saveOverlay;
-    ChangelogWindow *changelogWindow;
-
-    CopyOverlay *copyOverlay;
-
-    RenameOverlay *renameOverlay;
-
-    ImageInfoOverlayProxy *imageInfoOverlay;
-
-    ControlsOverlay *controlsOverlay;
-    FullscreenInfoOverlayProxy *infoBarFullscreen;
-    std::shared_ptr<InfoBarProxy> infoBarWindowed;
-    FloatingMessageProxy *floatingMessage;
-
-    PanelPosition panelPosition;
-    CurrentInfo info;
-#if QT_VERSION < QT_VERSION_CHECK(5, 14, 0)
-    QDesktopWidget desktopWidget;
-#endif
+    int currentDisplay = 0;
+    bool showInfoBarFullscreen = false;
+    bool showInfoBarWindowed = false;
+    bool maximized = false;
+    DocumentWidget *docWidget = nullptr;
+    CentralWidget *centralWidget = nullptr;
+    ActiveSidePanel activeSidePanel = SIDEPANEL_NONE;
+    SidePanel *sidePanel = nullptr;
+    CopyOverlay *copyOverlay = nullptr;
+    SaveConfirmOverlay *saveOverlay = nullptr;
+    RenameOverlay *renameOverlay = nullptr;
+    FloatingMessageProxy *floatingMessage = nullptr;
+    CropPanel *cropPanel = nullptr;
+    CropOverlay *cropOverlay = nullptr;
+    QPointer<ChangelogWindow> changelogWindow;
+    ImageInfoOverlayProxy *imageInfoOverlay = nullptr;
+    ControlsOverlay *controlsOverlay = nullptr;
+    FullscreenInfoOverlayProxy *infoBarFullscreen = nullptr;
+    InfoBarProxy *infoBarWindowed = nullptr;
+    CurrentInfo info{};
+    QHash<QString, QString> m_exifInfo;  // 优化：使用 QHash 代替 QMap
+    bool fullUiInitialized = false;
+    bool firstShowHandled = false;
 
     void saveWindowGeometry();
     void restoreWindowGeometry();
@@ -123,7 +114,7 @@ private:
 
     void applyWindowedBackground();
     void applyFullscreenBackground();
-    void mouseDoubleClickEvent(QMouseEvent *event);
+    void mouseDoubleClickEvent(QMouseEvent *event) override;
 
     void setupCropPanel();
     void setupCopyOverlay();
@@ -131,6 +122,11 @@ private:
     void setupRenameOverlay();
     void preShowResize(QSize sz);
     void setInteractionEnabled(bool mode);
+
+    // 辅助方法
+    QString calculateWindowTitle();
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+    void calculateInfoBarContent(QString& infoText, QString& sizeText);
 
 private slots:
     void updateCurrentDisplay();
@@ -141,21 +137,20 @@ private slots:
     void showScriptSettings();
 
 protected:
-    void mouseMoveEvent(QMouseEvent *event);
-    bool event(QEvent *event);
-    void paintEvent(QPaintEvent *event);
-    void closeEvent(QCloseEvent *event);
-    void dragEnterEvent(QDragEnterEvent *e);
-    void dropEvent(QDropEvent *event);
-    void resizeEvent(QResizeEvent *event);
+    void mouseMoveEvent(QMouseEvent *event) override;
+    bool event(QEvent *event) override;
+    void paintEvent(QPaintEvent *event) override;
+    void closeEvent(QCloseEvent *event) override;
+    void dragEnterEvent(QDragEnterEvent *e) override;
+    void dropEvent(QDropEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
+    void showEvent(QShowEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void keyPressEvent(QKeyEvent *event) override;
+    void wheelEvent(QWheelEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
+    void leaveEvent(QEvent *event) override;
 
-    void mousePressEvent(QMouseEvent *event);
-    void keyPressEvent(QKeyEvent *event);
-    void wheelEvent(QWheelEvent *event);
-    void mouseReleaseEvent(QMouseEvent *event);
-    void leaveEvent(QEvent *event);
-
-   // bool focusNextPrevChild(bool);
 signals:
     void opened(QString);
     void fullscreenStateChanged(bool);
@@ -163,7 +158,6 @@ signals:
     void moveRequested(QString);
     void copyUrlsRequested(QList<QString>, QString);
     void moveUrlsRequested(QList<QString>, QString);
-    void showFoldersChanged(bool);
     void resizeRequested(QSize);
     void renameRequested(QString);
     void cropRequested(QRect);
@@ -173,7 +167,6 @@ signals:
     void saveRequested();
     void saveAsRequested(QString);
     void sortingSelected(SortingMode);
-
     // viewerWidget
     void scalingRequested(QSize, ScalingFilter);
     void zoomIn();
@@ -204,16 +197,14 @@ public slots:
     void showDefault();
     void showCropPanel();
     void hideCropPanel();
-    void toggleFolderView();
-    void enableFolderView();
     void enableDocumentView();
-    void showOpenDialog(QString path);
-    void showSaveDialog(QString filePath);
-    QString getSaveFileName(QString fileName);
+    void showOpenDialog(const QString & path);
+    void showSaveDialog(const QString & filePath);
+    QString getSaveFileName(const QString & fileName);
     void showResizeDialog(QSize initialSize);
     void showSettings();
     void triggerFullScreen();
-    void showMessageDirectory(QString dirName);
+    void showMessageDirectory(const QString & dirName);
     void showMessageDirectoryEnd();
     void showMessageDirectoryStart();
     void showMessageFitWindow();
@@ -222,20 +213,20 @@ public slots:
     void showFullScreen();
     void showWindowed();
     void triggerCopyOverlay();
-    void showMessage(QString text);
-    void showMessage(QString text, int duration);
-    void showMessageSuccess(QString text);
-    void showWarning(QString text);
-    void showError(QString text);
+    void showMessage(const QString & text);
+    void showMessage(const QString & text, int duration);
+    void showMessageSuccess(const QString & text);
+    void showWarning(const QString & text);
+    void showError(const QString & text);
     void triggerMoveOverlay();
     void closeFullScreenOrExit();
     void close();
     void triggerCropPanel();
     void updateCropPanelData();
     void showSaveOverlay();
-    void hideSaveOverlay();
+    void hideSaveOverlay(); 
     void showChangelogWindow();
-    void showChangelogWindow(QString text);
+    void showChangelogWindow(const QString &text);
     void fitWindow();
     void fitWidth();
     void fitOriginal();
@@ -245,13 +236,14 @@ public slots:
     void showContextMenu();
     void onSortingChanged(SortingMode);
     void toggleImageInfoOverlay();
-    void toggleRenameOverlay(QString currentName);
+    void toggleRenameOverlay(const QString & currentName);
     void setFilterNearest();
     void setFilterBilinear();
     void setFilter(ScalingFilter filter);
     void toggleScalingFilter();
-    void setDirectoryPath(QString path);
+    void setDirectoryPath(const QString & path);
     void toggleLockZoom();
     void toggleLockView();
     void toggleFullscreenInfoBar();
+    void minimize();
 };

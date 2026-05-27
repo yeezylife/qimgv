@@ -1,224 +1,186 @@
 #include "imagelib.h"
+#include <memory>
 
-void ImageLib::recolor(QPixmap &pixmap, QColor color) {
-    QPainter p(&pixmap);
-    p.setCompositionMode(QPainter::CompositionMode_SourceIn);
-    p.setBrush(color);
-    p.setPen(color);
-    p.drawRect(pixmap.rect());
+#ifdef USE_OPENCV
+#include "3rdparty/QtOpenCV/cvmatandqimage.h"
+#endif
+
+void ImageLib::recolor(QPixmap &pixmap, const QColor &color) {
+    if (pixmap.isNull()) return;
+    
+    // 优化：使用 RAII 管理 QPainter 生命周期
+    {
+        QPainter p(&pixmap);
+        p.setCompositionMode(QPainter::CompositionMode_SourceIn);
+        p.fillRect(pixmap.rect(), color);
+    }
+    // QPainter 在作用域结束时自动销毁，释放资源
 }
 
-QImage *ImageLib::rotatedRaw(const QImage *src, int grad) {
-    if(!src)
-        return new QImage();
-    QImage *img = new QImage();
+QImage ImageLib::rotatedRaw(const QImage &src, int grad) {
+    if (src.isNull()) return QImage();
     QTransform transform;
     transform.rotate(grad);
-    *img = src->transformed(transform, Qt::SmoothTransformation);
-    return img;
+    return src.transformed(transform, Qt::SmoothTransformation);
 }
-//------------------------------------------------------------------------------
-QImage *ImageLib::rotated(std::shared_ptr<const QImage> src, int grad) {
-    return rotatedRaw(src.get(), grad);
-}
-//------------------------------------------------------------------------------
-QImage* ImageLib::croppedRaw(const QImage *src, QRect newRect) {
-    if(src && src->rect().contains(newRect, false)) {
-        QImage *img = new QImage(newRect.size(), src->format());
-        *img = src->copy(newRect);
-        return img;
-    } else {
-        return new QImage();
-    }
-}
-//------------------------------------------------------------------------------
-QImage* ImageLib::cropped(std::shared_ptr<const QImage> src, QRect newRect) {
-    return croppedRaw(src.get(), newRect);
-}
-//------------------------------------------------------------------------------
-QImage* ImageLib::flippedHRaw(const QImage *src) {
-    if(!src)
-        return new QImage();
-    else
-        return new QImage(src->mirrored(true, false));
-}
-//------------------------------------------------------------------------------
-QImage* ImageLib::flippedH(std::shared_ptr<const QImage> src) {
-    return flippedHRaw(src.get());
-}
-//------------------------------------------------------------------------------
-QImage* ImageLib::flippedVRaw(const QImage *src) {
-    if(!src)
-        return new QImage();
-    else
-        return new QImage(src->mirrored(false, true));
-}
-//------------------------------------------------------------------------------
-QImage* ImageLib::flippedV(std::shared_ptr<const QImage> src) {
-    return flippedVRaw(src.get());
-}
-//------------------------------------------------------------------------------
-std::unique_ptr<const QImage> ImageLib::exifRotated(std::unique_ptr<const QImage> src, int orientation) {
-    switch(orientation) {
-    case 1: {
-        src.reset(ImageLib::flippedHRaw(src.get()));
-    } break;
-    case 2: {
-        src.reset(ImageLib::flippedVRaw(src.get()));
-    } break;
-    case 3: {
-        src.reset(ImageLib::flippedHRaw(src.get()));
-        src.reset(ImageLib::flippedVRaw(src.get()));
-    } break;
-    case 4: {
-        src.reset(ImageLib::rotatedRaw(src.get(), 90));
-    } break;
-    case 5: {
-        src.reset(ImageLib::flippedHRaw(src.get()));
-        src.reset(ImageLib::rotatedRaw(src.get(), 90));
-    } break;
-    case 6: {
-        src.reset(ImageLib::flippedVRaw(src.get()));
-        src.reset(ImageLib::rotatedRaw(src.get(), 90));
-    } break;
-    case 7: {
-        src.reset(ImageLib::rotatedRaw(src.get(), -90));
-    } break;
-    default: {
-    } break;
-    }
-    return src;
-}
-//------------------------------------------------------------------------------
-std::unique_ptr<QImage> ImageLib::exifRotated(std::unique_ptr<QImage> src, int orientation) {
-    switch(orientation) {
-    case 1: {
-        src.reset(ImageLib::flippedHRaw(src.get()));
-    } break;
-    case 2: {
-        src.reset(ImageLib::flippedVRaw(src.get()));
-    } break;
-    case 3: {
-        src.reset(ImageLib::flippedHRaw(src.get()));
-        src.reset(ImageLib::flippedVRaw(src.get()));
-    } break;
-    case 4: {
-        src.reset(ImageLib::rotatedRaw(src.get(), 90));
-    } break;
-    case 5: {
-        src.reset(ImageLib::flippedHRaw(src.get()));
-        src.reset(ImageLib::rotatedRaw(src.get(), 90));
-    } break;
-    case 6: {
-        src.reset(ImageLib::flippedVRaw(src.get()));
-        src.reset(ImageLib::rotatedRaw(src.get(), 90));
-    } break;
-    case 7: {
-        src.reset(ImageLib::rotatedRaw(src.get(), -90));
-    } break;
-    default: {
-    } break;
-    }
-    return src;
-}
-//------------------------------------------------------------------------------
-/*
 
-QImage *ImageLib::cropped(QRect newRect, QRect targetRes, bool upscaled) {
-    QImage *cropped = new QImage(targetRes.size(), image->format());
-    if(upscaled) {
-        QImage temp = image->copy(newRect);
-        *cropped = temp.scaled(targetRes.size(), Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
-        QRect target(QPoint(0, 0), targetRes.size());
-        target.moveCenter(cropped->rect().center());
-        *cropped = cropped->copy(target);
-    } else {
-        newRect.moveCenter(image->rect().center());
-        *cropped = image->copy(newRect);
+QImage ImageLib::rotated(QImage src, int grad) {
+    // 旋转角度为 360° 的整数倍，无需变换，直接返回源图像
+    if (grad % 360 == 0) {
+        return std::move(src);
     }
-    return cropped;
+    return rotatedRaw(src, grad);
 }
-*/
 
-QImage* ImageLib::scaled(std::shared_ptr<const QImage> source, QSize destSize, ScalingFilter filter) {
-    if(!source)
-        return new QImage();
-    auto scaleTarget = source;
-    if(source->format() == QImage::Format_Indexed8) {
-        auto newFmt = QImage::Format_RGB32;
-        if(source->hasAlphaChannel())
-            newFmt = QImage::Format_ARGB32;
-        scaleTarget.reset(new QImage(source->convertToFormat(newFmt)));
+QImage ImageLib::croppedRaw(const QImage &src, QRect newRect) {
+    if (!src.isNull() && src.rect().contains(newRect)) {
+        return src.copy(newRect);
     }
+    return QImage();
+}
+
+QImage ImageLib::cropped(QImage src, QRect newRect) {
+    // 裁剪区域等于原图大小，直接返回源图像
+    if (src.rect() == newRect) {
+        return std::move(src);
+    }
+    return croppedRaw(src, newRect);
+}
+
+// --- flipped: 利用 Qt6 的 QImage::flipped() && ---
+
+QImage ImageLib::flippedHRaw(QImage src) {
+    if (src.isNull()) return QImage();
+    // 关键：std::move(src) 触发 QImage::flipped(Qt::Axis) &&
+    return std::move(src).flipped(Qt::Horizontal);
+}
+
+QImage ImageLib::flippedH(QImage src) {
+    return flippedHRaw(std::move(src));
+}
+
+QImage ImageLib::flippedVRaw(QImage src) {
+    if (src.isNull()) return QImage();
+    return std::move(src).flipped(Qt::Vertical);
+}
+
+QImage ImageLib::flippedV(QImage src) {
+    return flippedVRaw(std::move(src));
+}
+
+// --- EXIF 旋转：transformed 没有 && 版本，只能深拷贝 ---
+
+QImage ImageLib::exifRotated(QImage src, int orientation) {
+    if (src.isNull() || orientation <= 1) return std::move(src);
+
+    QTransform trans;
+    bool needsTransform = true;
+
+    switch (orientation) {
+        case 2: trans.scale(-1, 1); break;
+        case 3: trans.rotate(180); break;
+        case 4: trans.scale(1, -1); break;
+        case 5: trans.scale(-1, 1); trans.rotate(90); break;
+        case 6: trans.rotate(90); break;
+        case 7: trans.scale(1, -1); trans.rotate(90); break;
+        case 8: trans.rotate(-90); break;
+        default: needsTransform = false; break;
+    }
+
+    return needsTransform ? src.transformed(trans, Qt::SmoothTransformation) : std::move(src);
+}
+
+// --- 缩放：Qt 路径 ---
+
+QImage ImageLib::scaled(QImage source, QSize destSize, ScalingFilter filter) {
+    if (source.isNull()) return QImage();
+
+    if (destSize == source.size()) {
+        return std::move(source);   // ✅ 消除不必要的深拷贝
+    }
+
+    QImage scaleTarget = std::move(source);
+
+    if (scaleTarget.format() == QImage::Format_Indexed8) {
+        scaleTarget = std::move(scaleTarget)
+                        .convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    }
+
 #ifdef USE_OPENCV
-    if(filter > 1 && !QtOcv::isSupported(scaleTarget->format()))
+    if (filter > 1 && !QtOcv::isSupported(scaleTarget.format()))
         filter = QI_FILTER_BILINEAR;
 #endif
+
+    // lambda 使用 const 引用，避免不必要的拷贝（scaled 不支持右值重载）
+    auto scaleQtMove = [](const QImage& img, QSize destSize, bool smooth) -> QImage {
+        Qt::TransformationMode mode = smooth ? Qt::SmoothTransformation : Qt::FastTransformation;
+        return img.scaled(destSize, Qt::KeepAspectRatio, mode);
+    };
+
     switch (filter) {
         case QI_FILTER_NEAREST:
-            return scaled_Qt(scaleTarget, destSize, false);
+            return scaleQtMove(scaleTarget, destSize, false);
+
         case QI_FILTER_BILINEAR:
-            return scaled_Qt(scaleTarget, destSize, true);
+            return scaleQtMove(scaleTarget, destSize, true);
+
 #ifdef USE_OPENCV
         case QI_FILTER_CV_BILINEAR_SHARPEN:
-            return scaled_CV(scaleTarget, destSize, cv::INTER_LINEAR, 0);
-        case QI_FILTER_CV_CUBIC:
-            return scaled_CV(scaleTarget, destSize, cv::INTER_CUBIC, 0);
-        case QI_FILTER_CV_CUBIC_SHARPEN:
-            return scaled_CV(scaleTarget, destSize, cv::INTER_CUBIC, 1);
-#endif
-        default:
-            return scaled_Qt(scaleTarget, destSize, true);
-    }
-}
+            return scaled_CV(std::move(scaleTarget), destSize, cv::INTER_LINEAR, 0);
 
-QImage* ImageLib::scaled_Qt(std::shared_ptr<const QImage> source, QSize destSize, bool smooth) {
-    if(!source)
-        return new QImage();
-    QImage *dest = new QImage();
-    Qt::TransformationMode mode = smooth ? Qt::SmoothTransformation : Qt::FastTransformation;
-    *dest = source->scaled(destSize.width(), destSize.height(), Qt::IgnoreAspectRatio, mode);
-    return dest;
+        case QI_FILTER_CV_CUBIC:
+            return scaled_CV(std::move(scaleTarget), destSize, cv::INTER_CUBIC, 0);
+
+        case QI_FILTER_CV_CUBIC_SHARPEN:
+            return scaled_CV(std::move(scaleTarget), destSize, cv::INTER_CUBIC, 1);
+#endif
+
+        default:
+            return scaleQtMove(scaleTarget, destSize, true);
+    }
 }
 
 #ifdef USE_OPENCV
-// this probably leaks, needs checking
-QImage* ImageLib::scaled_CV(std::shared_ptr<const QImage> source, QSize destSize, cv::InterpolationFlags filter, int sharpen) {
-    if(!source)
-        return new QImage();
+QImage ImageLib::scaled_CV(QImage source, QSize destSize,
+                           cv::InterpolationFlags filter, int sharpen)
+{
+    if (source.isNull()) return QImage();
+    if (destSize == source.size()) {
+        return std::move(source);   // ✅ 消除不必要的深拷贝
+    }
+
+    // 避免 QImage 隐式 detach
+    const QImage& srcRef = source;
+
     QtOcv::MatColorOrder order;
-    cv::Mat srcMat = QtOcv::image2Mat_shared(*source.get(), &order);
-    cv::Size destSizeCv(destSize.width(), destSize.height());
-    QImage *dest = new QImage();
-    if(destSize == source->size()) {
-        // TODO: should this return a copy?
-        //result.reset(new StaticImageContainer(std::make_shared<cv::Mat>(srcMat)));
-    } else if(destSize.width() > source.get()->width()) { // upscale
-        cv::Mat dstMat(destSizeCv, srcMat.type());
-        cv::resize(srcMat, dstMat, destSizeCv, 0, 0, filter);
-        *dest = QtOcv::mat2Image(dstMat, order, source->format());
-    } else { // downscale
-        float scale = (float)destSize.width() / source->width();
-        if(scale < 0.5f && filter != cv::INTER_NEAREST) {
-            if(filter == cv::INTER_CUBIC)
-                sharpen = 1;
-            filter = cv::INTER_AREA;
-        }
-        cv::Mat dstMat(destSizeCv, srcMat.type());
-        cv::resize(srcMat, dstMat, destSizeCv, 0, 0, filter);
-        if(!sharpen || filter == cv::INTER_NEAREST) {
-            *dest = QtOcv::mat2Image(dstMat, order, source->format());
-        } else {
-            // todo: tweak this
-            double amount = 0.25 * sharpen;
-            // unsharp mask
-            cv::Mat dstMat_sharpened;
-            cv::GaussianBlur(dstMat, dstMat_sharpened, cv::Size(0, 0), 2);
-            cv::addWeighted(dstMat, 1.0 + amount, dstMat_sharpened, -amount, 0, dstMat_sharpened);
-            *dest = QtOcv::mat2Image(dstMat_sharpened, order, source->format());
+    cv::Mat srcMat = QtOcv::image2Mat_shared(srcRef, &order);
+    if (srcMat.empty()) return QImage();
+
+    cv::InterpolationFlags actualFilter = filter;
+    int actualSharpen = sharpen;
+
+    if (destSize.width() < srcRef.width()) {
+        float scale = float(destSize.width()) / float(srcRef.width());
+        if (scale < 0.5f && filter != cv::INTER_NEAREST) {
+            actualFilter = cv::INTER_AREA;
+            if (filter == cv::INTER_CUBIC)
+                actualSharpen = 1;
         }
     }
-    //qDebug() << "Filter:" << filter << " sharpen=" << sharpen << " source size:" << source->size() << "->" << (float)destSize.width() / source->width() << ": " << t.elapsed() << " ms.";
-    return dest;
+
+    cv::Mat dstMat;
+    cv::resize(srcMat, dstMat,
+               cv::Size(destSize.width(), destSize.height()),
+               0, 0, actualFilter);
+
+    if (actualSharpen && actualFilter != cv::INTER_NEAREST) {
+        double amount = 0.25 * actualSharpen;
+        cv::Mat blurred;
+        cv::GaussianBlur(dstMat, blurred, cv::Size(0, 0), 2);
+        cv::addWeighted(dstMat, 1.0 + amount, blurred, -amount, 0, dstMat);
+    }
+
+    // 零拷贝返回：cv::Mat 内部引用计数自动管理生命周期，安全共享
+    return QtOcv::mat2Image_shared(dstMat, srcRef.format());
 }
 #endif

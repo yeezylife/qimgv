@@ -5,14 +5,12 @@
 #include <QGraphicsPixmapItem>
 #include <QElapsedTimer>
 #include <QWheelEvent>
-#include <QTimeLine>
+#include <QPropertyAnimation>
 #include <QScrollBar>
 #include <QMovie>
 #include <QColor>
 #include <QTimer>
-#include <QDebug>
 #include <memory>
-#include <cmath>
 #include "settings.h"
 
 enum MouseInteractionState {
@@ -34,176 +32,221 @@ class ImageViewerV2 : public QGraphicsView
 {
     Q_OBJECT
 public:
-    ImageViewerV2(QWidget* parent = nullptr);
+    explicit ImageViewerV2(QWidget* parent = nullptr);
     ~ImageViewerV2();
-    virtual ImageFitMode fitMode() const;
-    virtual QRect scaledRectR() const;
-    virtual float currentScale() const;
-    virtual QSize sourceSize() const;
-    virtual void showImage(std::unique_ptr<QPixmap> _pixmap);
-    virtual void showAnimation(std::shared_ptr<QMovie> _animation);
-    virtual void setScaledPixmap(std::unique_ptr<QPixmap> newFrame);
-    virtual bool isDisplaying() const;
 
-    virtual bool imageFits() const;
+    ImageFitMode fitMode() const;
+    QRect scaledRectR() const;
+    float currentScale() const;
+    QSize sourceSize() const;
+    bool isDisplaying() const;
+    bool imageFits() const;
+    ScalingFilter scalingFilter() const;
+    QWidget* widget();
+
     bool scaledImageFits() const;
-    virtual ScalingFilter scalingFilter() const;
-    virtual QWidget *widget();
     bool hasAnimation() const;
-
     QSize scaledSizeR() const;
 
-    void pauseResume();
-    void enableDrags();
-    void disableDrags();
-
-signals:
-    void scalingRequested(QSize, ScalingFilter);
-    void scaleChanged(qreal);
-    void sourceSizeChanged(QSize);
-    void imageAreaChanged(QRect);
-    void draggedOut();
-    void playbackFinished();
-    void animationPaused(bool);
-    void frameChanged(int);
-    void durationChanged(int);
-
 public slots:
-    virtual void setFitMode(ImageFitMode mode);
-    virtual void setFitOriginal();
-    virtual void setFitWidth();
-    virtual void setFitWindow();
-    virtual void setFitWindowStretch();
-    virtual void zoomIn();
-    virtual void zoomOut();
-    virtual void zoomInCursor();
-    virtual void zoomOutCursor();
-    virtual void readSettings();
-    virtual void scrollUp();
-    virtual void scrollDown();
-    virtual void scrollLeft();
-    virtual void scrollRight();
-    virtual void startAnimation();
-    virtual void stopAnimation();
-    virtual void closeImage();
-    virtual void setExpandImage(bool mode);
-    virtual void show();
-    virtual void hide();
-    virtual void setFilterNearest();
-    virtual void setFilterBilinear();
-    virtual void setScalingFilter(ScalingFilter filter);
+    void setFitMode(ImageFitMode mode);
+    void setFitOriginal();
+    void setFitWidth();
+    void setFitWindow();
+    void setFitWindowStretch();
+    void zoomIn();
+    void zoomOut();
+    void zoomInCursor();
+    void zoomOutCursor();
+    void readSettings();
+    void scrollUp();
+    void scrollDown();
+    void scrollLeft();
+    void scrollRight();
+    void startAnimation();
+    void stopAnimation();
+    void closeImage();
+    void setExpandImage(bool mode);
+    void show();
+    void hide();
+    void setFilterNearest();
+    void setFilterBilinear();
+    void setScalingFilter(ScalingFilter filter);
     void setLoopPlayback(bool mode);
     void toggleTransparencyGrid();
-
     void nextFrame();
     void prevFrame();
-
     bool showAnimationFrame(int frame);
     void onFullscreenModeChanged(bool mode);
     void toggleLockZoom();
-    bool lockZoomEnabled();
+    bool lockZoomEnabled() const;
     void toggleLockView();
-    bool lockViewEnabled();
+    bool lockViewEnabled() const;
+
+    void showImage(const QPixmap& pixmap);
+    void showImage(QPixmap&& pixmap);
+    void showAnimation(const std::shared_ptr<QMovie>& animation);
+    void setScaledPixmap(const QPixmap& newFrame);
+    void setScaledPixmap(QPixmap&& newFrame);
+    void enableDrags();
+    void disableDrags();
+    void pauseResume();
+
+signals:
+    void scalingRequested(QSize size, ScalingFilter filter);
+    void scaleChanged(qreal scale);
+    void sourceSizeChanged(QSize size);
+    void imageAreaChanged(QRect rect);
+    void draggedOut();
+    void playbackFinished();
+    void animationPaused(bool paused);
+    void frameChanged(int frame);
+    void durationChanged(int frames);
 
 protected:
-    virtual void mousePressEvent(QMouseEvent *event);
-    virtual void mouseMoveEvent(QMouseEvent* event);
-    virtual void mouseReleaseEvent(QMouseEvent *event);
-    virtual void resizeEvent(QResizeEvent* event);
-    void wheelEvent(QWheelEvent *event);
-    void showEvent(QShowEvent *event);
-    void drawBackground(QPainter *painter, const QRectF &rect);
-
-    bool eventFilter(QObject *o, QEvent *ev);
-protected slots:
-    void onAnimationTimer();
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
+    void wheelEvent(QWheelEvent* event) override;
+    void showEvent(QShowEvent* event) override;
+    void drawBackground(QPainter* painter, const QRectF& rect) override;
+    bool eventFilter(QObject* obj, QEvent* ev) override;
 
 private slots:
+    void onAnimationTimer();
     void requestScaling();
     void scrollToX(int x);
     void scrollToY(int y);
     void centerOnPixmap();
     void onScrollTimelineFinished();
-
     void onDPRChanged();
+
 private:
-    QGraphicsScene *scene;
-    std::shared_ptr<QPixmap> pixmap;
-    std::unique_ptr<QPixmap> pixmapScaled;
+    Q_PROPERTY(int scrollX READ scrollX WRITE setScrollX)
+    Q_PROPERTY(int scrollY READ scrollY WRITE setScrollY)
+
+    int scrollX() const;
+    void setScrollX(int x);
+    int scrollY() const;
+    void setScrollY(int y);
+
+    QGraphicsScene* scene;
+    std::unique_ptr<QPixmap> pixmap;
+    QPixmap pixmapScaled;
     std::shared_ptr<QMovie> movie;
-    QGraphicsPixmapItem pixmapItem, pixmapItemScaled;
-    QTimer *animationTimer, *scaleTimer;
-    QScrollBar *hs, *vs;
-    QPoint mouseMoveStartPos, mousePressPos, drawPos;
-    bool transparencyGrid, expandImage,    smoothAnimatedImages,
-         smoothUpscaling,  forceFastScale, keepFitMode,
-         loopPlayback,     mIsFullscreen,  scrollBarWorkaround,
-         useFixedZoomLevels, trackpadDetection;
-    QList<float> zoomLevels;
-    MouseInteractionState mouseInteraction;
-    const int SCROLL_UPDATE_RATE = 7;
-    const int DEFAULT_SCROLL_DISTANCE = 240;
-    const qreal TRACKPAD_SCROLL_MULTIPLIER = 0.7;
-    const qreal WHEEL_SCROLL_MULTIPLIER = 2.0f;
-    const int ANIMATION_SPEED = 150;
-    const float FAST_SCALE_THRESHOLD = 1.0f;
-    const int LARGE_VIEWPORT_SIZE = 2073600;
-    // how many px you can move while holding RMB until it counts as a zoom attempt
-    int zoomThreshold = 4;
-    int dragThreshold = 10;
+    QGraphicsPixmapItem pixmapItem;
+    QGraphicsPixmapItem pixmapItemScaled;
+    QPixmap checkboard;
 
-    bool dragsEnabled = true;
-    bool wayland = false;
-
-    float zoomStep = 0.1, dpr;
-    float minScale, maxScale, fitWindowScale, fitWindowStretchScale, expandLimit, lockedScale;
-    QPointF savedViewportPos;
-    ViewLockMode mViewLock;
-
-    QPair<QPointF, QPoint> zoomAnchor; // [pixmap coords, viewport coords]
-
+    QTimer* animationTimer;
+    QTimer* scaleTimer;
+    QScrollBar* horizontalScroll;
+    QScrollBar* verticalScroll;
+    QPropertyAnimation* scrollAnimationX;
+    QPropertyAnimation* scrollAnimationY;
     QElapsedTimer lastTouchpadScroll;
 
-    ImageFitMode imageFitMode, imageFitModeDefault;
+    QPoint mouseMoveStartPos;
+    QPoint mousePressPos;
+    MouseInteractionState mouseInteraction;
+    QPair<QPointF, QPoint> zoomAnchor;
+
+    bool transparencyGrid;
+    bool expandImage;
+    bool smoothAnimatedImages;
+    bool smoothUpscaling;
+    bool forceFastScale;
+    bool keepFitMode;
+    bool loopPlayback;
+    bool mIsFullscreen;
+    bool scrollBarWorkaround;
+    bool useFixedZoomLevels;
+    bool trackpadDetection;
+    bool dragsEnabled;
+    bool wayland;
+
+    QList<float> zoomLevels;
+    float zoomStep;
+    float dpr;
+    float minScale;
+    float maxScale;
+    float fitWindowScale;
+    float fitWindowStretchScale;
+    float expandLimit;
+    float lockedScale;
+    float lastRequestedScale;
+    QPointF savedViewportPos;
+    ViewLockMode mViewLock;
+    ImageFitMode imageFitMode;
+    ImageFitMode imageFitModeDefault;
     ImageFocusPoint focusIn1to1;
     ScalingFilter mScalingFilter;
 
-    QPixmap *checkboard;
+    int zoomThreshold;
+    int dragThreshold;
 
+    static constexpr int SCROLL_UPDATE_RATE = 7;
+    static constexpr int DEFAULT_SCROLL_DISTANCE = 240;
+    static constexpr qreal TRACKPAD_SCROLL_MULTIPLIER = 0.7;
+    static constexpr qreal WHEEL_SCROLL_MULTIPLIER = 2.0;
+    static constexpr int ANIMATION_SPEED = 150;
+    static constexpr float FAST_SCALE_THRESHOLD = 1.0f;
+    static constexpr int LARGE_VIEWPORT_SIZE = 2073600;
+
+    static constexpr int SCENE_SIZE = 200000;
+    static constexpr int CENTER_OFFSET = 10000;
+    static constexpr int ZOOM_THRESHOLD_FACTOR = 4;
+
+    void initSettings();
+    void setScalingFilterImpl(ScalingFilter filter);
+    void setFitModeImpl(ImageFitMode mode);
+    bool imageFitsInternal() const;
+    float currentScaleInternal() const;
+
+    void initializeScene();
+    void initializeTimers();
+    void initializeScrollBars();
+    void setupConnections();
+
+    void adjustZoom(bool zoomIn, bool atCursor);
     void zoomAnchored(float newScale);
+    void doZoom(float newScale);
+    void setZoomAnchor(QPoint viewportPos);
+
     void fitNormal();
     void fitWidth();
     void fitWindow();
     void fitWindowStretch();
-
-    void scroll(int dx, int dy, bool animated);
-
-    void mousePanWrapping(QMouseEvent *event);
-    void mousePan(QMouseEvent *event);
-    void mouseMoveZoom(QMouseEvent *event);
-    void reset();
+    void fitFree(float scale);
     void applyFitMode();
-
-    QTimeLine *scrollTimeLineX, *scrollTimeLineY;
-    void stopPosAnimation();
-    QPointF sceneRoundPos(QPointF scenePoint) const;
-    QRectF sceneRoundRect(QRectF sceneRect) const;
-    void doZoom(float newScale);
-    void swapToOriginalPixmap();
-    void setZoomAnchor(QPoint viewportPos);
-    void updatePixmap(std::unique_ptr<QPixmap> newPixmap);
-    Qt::TransformationMode selectTransformationMode();
-    void centerIfNecessary();
-    void snapToEdges();
-    void scrollSmooth(int dx, int dy);
-    void scrollPrecise(int dx, int dy);
     void updateFitWindowScale();
     void updateFitWindowStretchScale();
     void updateMinScale();
-    void fitFree(float scale);
-    void applySavedViewportPos();
+
+    void scroll(int dx, int dy, bool animated);
+    void scrollSmooth(int dx, int dy);
+    void scrollPrecise(int dx, int dy);
+    void stopPosAnimation();
+
+    void mousePan(QMouseEvent* event);
+    void mouseMoveZoom(QMouseEvent* event);
+    void handleWheelZoom(QWheelEvent* event);
+    void handleTrackpadScroll(QWheelEvent* event);
+    void handleMouseWheelScroll(QWheelEvent* event);
+
+    void centerIfNecessary();
+    void snapToEdges();
     void saveViewportPos();
+    void applySavedViewportPos();
     void lockZoom();
-    void doZoomIn(bool atCursor);
-    void doZoomOut(bool atCursor);
+
+    void updatePixmap(const QPixmap& newPixmap);
+    void updatePixmap(QPixmap&& newPixmap);
+    void swapToOriginalPixmap();
+    Qt::TransformationMode selectTransformationMode();
+
+    void reset();
+    QPointF sceneRoundPos(QPointF scenePoint) const;
+    QRectF sceneRoundRect(QRectF sceneRect) const;
 };

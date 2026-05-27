@@ -24,25 +24,26 @@ ViewerWidget::ViewerWidget(QWidget *parent)
     if(qgetenv("XDG_SESSION_TYPE") == "wayland")
         mWaylandCursorWorkaround = true;
 #endif
-    layout.setContentsMargins(0, 0, 0, 0);
-    layout.setSpacing(0);
-    this->setLayout(&layout);
+    layout = new QVBoxLayout();
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    this->setLayout(layout);
 
-    imageViewer.reset(new ImageViewerV2(this));
-    layout.addWidget(imageViewer.get());
+    imageViewer = new ImageViewerV2(this);
+    layout->addWidget(imageViewer);
     imageViewer->hide();
 
-    connect(imageViewer.get(), &ImageViewerV2::scalingRequested, this, &ViewerWidget::scalingRequested);
-    connect(imageViewer.get(), &ImageViewerV2::scaleChanged, this, &ViewerWidget::onScaleChanged);
-    connect(imageViewer.get(), &ImageViewerV2::playbackFinished, this, &ViewerWidget::onAnimationPlaybackFinished);
-    connect(this, &ViewerWidget::toggleTransparencyGrid, imageViewer.get(), &ImageViewerV2::toggleTransparencyGrid);
-    connect(this, &ViewerWidget::setFilterNearest,       imageViewer.get(), &ImageViewerV2::setFilterNearest);
-    connect(this, &ViewerWidget::setFilterBilinear,      imageViewer.get(), &ImageViewerV2::setFilterBilinear);
-    connect(this, &ViewerWidget::setScalingFilter,       imageViewer.get(), &ImageViewerV2::setScalingFilter);
+    connect(imageViewer, &ImageViewerV2::scalingRequested, this, &ViewerWidget::scalingRequested);
+    connect(imageViewer, &ImageViewerV2::scaleChanged, this, &ViewerWidget::onScaleChanged);
+    connect(imageViewer, &ImageViewerV2::playbackFinished, this, &ViewerWidget::onAnimationPlaybackFinished);
+    connect(this, &ViewerWidget::toggleTransparencyGrid, imageViewer, &ImageViewerV2::toggleTransparencyGrid);
+    connect(this, &ViewerWidget::setFilterNearest,       imageViewer, &ImageViewerV2::setFilterNearest);
+    connect(this, &ViewerWidget::setFilterBilinear,      imageViewer, &ImageViewerV2::setFilterBilinear);
+    connect(this, &ViewerWidget::setScalingFilter,       imageViewer, &ImageViewerV2::setScalingFilter);
 
 
-    videoPlayer.reset(new VideoPlayerInitProxy(this));
-    layout.addWidget(videoPlayer.get());
+    videoPlayer = new VideoPlayerInitProxy(this);
+    layout->addWidget(videoPlayer);
     videoPlayer->hide();
     videoControls = new VideoControlsProxyWrapper(this);
 
@@ -50,7 +51,7 @@ ViewerWidget::ViewerWidget(QWidget *parent)
     zoomIndicator = new ZoomIndicatorOverlayProxy(this);
     clickZoneOverlay = new ClickZoneOverlay(this);
 
-    connect(videoPlayer.get(), &VideoPlayer::playbackFinished, this, &ViewerWidget::onVideoPlaybackFinished);
+    connect(videoPlayer, &VideoPlayer::playbackFinished, this, &ViewerWidget::onVideoPlaybackFinished);
 
     connect(videoControls, &VideoControlsProxyWrapper::seekBackward,  this, &ViewerWidget::seekBackward);
     connect(videoControls, &VideoControlsProxyWrapper::seekForward, this, &ViewerWidget::seekForward);
@@ -68,48 +69,70 @@ ViewerWidget::ViewerWidget(QWidget *parent)
 QRect ViewerWidget::imageRect() {
     if(imageViewer && currentWidget == IMAGEVIEWER)
         return imageViewer->scaledRectR();
-    else
-        return QRect(0,0,0,0);
+    return QRect(0,0,0,0);
 }
 
 float ViewerWidget::currentScale() {
     if(currentWidget == IMAGEVIEWER)
         return imageViewer->currentScale();
-    else
-        return 1.0f;
+    return 1.0f;
 }
 
 QSize ViewerWidget::sourceSize() {
     if(currentWidget == IMAGEVIEWER)
         return imageViewer->sourceSize();
-    else
-        return QSize(0,0);
+    return QSize(0,0);
 }
 
 // hide videoPlayer, show imageViewer
 void ViewerWidget::enableImageViewer() {
-    if(currentWidget != IMAGEVIEWER) {
-        disableVideoPlayer();
-        videoControls->setMode(PLAYBACK_ANIMATION);
-        connect(imageViewer.get(), &ImageViewerV2::durationChanged, videoControls, &VideoControlsProxyWrapper::setPlaybackDuration);
-        connect(imageViewer.get(), &ImageViewerV2::frameChanged,    videoControls, &VideoControlsProxyWrapper::setPlaybackPosition);
-        connect(imageViewer.get(), &ImageViewerV2::animationPaused, videoControls, &VideoControlsProxyWrapper::onPlaybackPaused);
-        imageViewer->show();
-        currentWidget = IMAGEVIEWER;
-    }
+    if(currentWidget == IMAGEVIEWER)
+        return;
+
+    disableVideoPlayer();
+
+    videoControls->setMode(PLAYBACK_ANIMATION);
+
+    // 防止重复连接（Qt::UniqueConnection）
+    connect(imageViewer, &ImageViewerV2::durationChanged,
+            videoControls, &VideoControlsProxyWrapper::setPlaybackDuration,
+            Qt::UniqueConnection);
+
+    connect(imageViewer, &ImageViewerV2::frameChanged,
+            videoControls, &VideoControlsProxyWrapper::setPlaybackPosition,
+            Qt::UniqueConnection);
+
+    connect(imageViewer, &ImageViewerV2::animationPaused,
+            videoControls, &VideoControlsProxyWrapper::onPlaybackPaused,
+            Qt::UniqueConnection);
+
+    imageViewer->show();
+    currentWidget = IMAGEVIEWER;
 }
 
 // hide imageViewer, show videoPlayer
 void ViewerWidget::enableVideoPlayer() {
-    if(currentWidget != VIDEOPLAYER) {
-        disableImageViewer();
-        videoControls->setMode(PLAYBACK_VIDEO);
-        connect(videoPlayer.get(), &VideoPlayer::durationChanged, videoControls, &VideoControlsProxyWrapper::setPlaybackDuration);
-        connect(videoPlayer.get(), &VideoPlayer::positionChanged, videoControls, &VideoControlsProxyWrapper::setPlaybackPosition);
-        connect(videoPlayer.get(), &VideoPlayer::videoPaused,     videoControls, &VideoControlsProxyWrapper::onPlaybackPaused);
-        videoPlayer->show();
-        currentWidget = VIDEOPLAYER;
-    }
+    if(currentWidget == VIDEOPLAYER)
+        return;
+
+    disableImageViewer();
+
+    videoControls->setMode(PLAYBACK_VIDEO);
+
+    connect(videoPlayer, &VideoPlayer::durationChanged,
+            videoControls, &VideoControlsProxyWrapper::setPlaybackDuration,
+            Qt::UniqueConnection);
+
+    connect(videoPlayer, &VideoPlayer::positionChanged,
+            videoControls, &VideoControlsProxyWrapper::setPlaybackPosition,
+            Qt::UniqueConnection);
+
+    connect(videoPlayer, &VideoPlayer::videoPaused,
+            videoControls, &VideoControlsProxyWrapper::onPlaybackPaused,
+            Qt::UniqueConnection);
+
+    videoPlayer->show();
+    currentWidget = VIDEOPLAYER;
 }
 
 void ViewerWidget::disableImageViewer() {
@@ -118,9 +141,9 @@ void ViewerWidget::disableImageViewer() {
         imageViewer->closeImage();
         imageViewer->hide();
         zoomIndicator->hide();
-        disconnect(imageViewer.get(), &ImageViewerV2::durationChanged, videoControls, &VideoControlsProxyWrapper::setPlaybackDuration);
-        disconnect(imageViewer.get(), &ImageViewerV2::frameChanged,    videoControls, &VideoControlsProxyWrapper::setPlaybackPosition);
-        disconnect(imageViewer.get(), &ImageViewerV2::animationPaused, videoControls, &VideoControlsProxyWrapper::onPlaybackPaused);
+        disconnect(imageViewer, &ImageViewerV2::durationChanged, videoControls, &VideoControlsProxyWrapper::setPlaybackDuration);
+        disconnect(imageViewer, &ImageViewerV2::frameChanged,    videoControls, &VideoControlsProxyWrapper::setPlaybackPosition);
+        disconnect(imageViewer, &ImageViewerV2::animationPaused, videoControls, &VideoControlsProxyWrapper::onPlaybackPaused);
     }
 }
 
@@ -128,9 +151,9 @@ void ViewerWidget::disableVideoPlayer() {
     if(currentWidget == VIDEOPLAYER) {
         currentWidget = UNSET;
         //videoControls->hide();
-        disconnect(videoPlayer.get(), &VideoPlayer::durationChanged, videoControls, &VideoControlsProxyWrapper::setPlaybackDuration);
-        disconnect(videoPlayer.get(), &VideoPlayer::positionChanged, videoControls, &VideoControlsProxyWrapper::setPlaybackPosition);
-        disconnect(videoPlayer.get(), &VideoPlayer::videoPaused,     videoControls, &VideoControlsProxyWrapper::onPlaybackPaused);
+        disconnect(videoPlayer, &VideoPlayer::durationChanged, videoControls, &VideoControlsProxyWrapper::setPlaybackDuration);
+        disconnect(videoPlayer, &VideoPlayer::positionChanged, videoControls, &VideoControlsProxyWrapper::setPlaybackPosition);
+        disconnect(videoPlayer, &VideoPlayer::videoPaused,     videoControls, &VideoControlsProxyWrapper::onPlaybackPaused);
         videoPlayer->setPaused(true);
         // even after calling hide() the player sends a few video frames
         // which paints over the imageviewer, causing corruption
@@ -142,8 +165,6 @@ void ViewerWidget::disableVideoPlayer() {
 }
 
 void ViewerWidget::onScaleChanged(qreal scale) {
-    if(!this->isVisible())
-        return;
     if(scale != 1.0f) {
         zoomIndicator->setScale(scale);
         if(settings->zoomIndicatorMode() == ZoomIndicatorMode::INDICATOR_ENABLED)
@@ -170,36 +191,36 @@ void ViewerWidget::setInteractionEnabled(bool mode) {
         return;
     mInteractionEnabled = mode;
     if(mInteractionEnabled) {
-        connect(this, &ViewerWidget::toggleLockZoom, imageViewer.get(), &ImageViewerV2::toggleLockZoom);
-        connect(this, &ViewerWidget::toggleLockView, imageViewer.get(), &ImageViewerV2::toggleLockView);
-        connect(this, &ViewerWidget::zoomIn,         imageViewer.get(), &ImageViewerV2::zoomIn);
-        connect(this, &ViewerWidget::zoomOut,        imageViewer.get(), &ImageViewerV2::zoomOut);
-        connect(this, &ViewerWidget::zoomInCursor,   imageViewer.get(), &ImageViewerV2::zoomInCursor);
-        connect(this, &ViewerWidget::zoomOutCursor,  imageViewer.get(), &ImageViewerV2::zoomOutCursor);
-        connect(this, &ViewerWidget::scrollUp,       imageViewer.get(), &ImageViewerV2::scrollUp);
-        connect(this, &ViewerWidget::scrollDown,     imageViewer.get(), &ImageViewerV2::scrollDown);
-        connect(this, &ViewerWidget::scrollLeft,     imageViewer.get(), &ImageViewerV2::scrollLeft);
-        connect(this, &ViewerWidget::scrollRight,    imageViewer.get(), &ImageViewerV2::scrollRight);
-        connect(this, &ViewerWidget::fitWindow,      imageViewer.get(), &ImageViewerV2::setFitWindow);
-        connect(this, &ViewerWidget::fitWidth,       imageViewer.get(), &ImageViewerV2::setFitWidth);
-        connect(this, &ViewerWidget::fitOriginal,    imageViewer.get(), &ImageViewerV2::setFitOriginal);
-        connect(this, &ViewerWidget::fitWindowStretch, imageViewer.get(), &ImageViewerV2::setFitWindowStretch);
-        connect(imageViewer.get(), &ImageViewerV2::draggedOut, this, &ViewerWidget::draggedOut);
+        connect(this, &ViewerWidget::toggleLockZoom, imageViewer, &ImageViewerV2::toggleLockZoom);
+        connect(this, &ViewerWidget::toggleLockView, imageViewer, &ImageViewerV2::toggleLockView);
+        connect(this, &ViewerWidget::zoomIn,         imageViewer, &ImageViewerV2::zoomIn);
+        connect(this, &ViewerWidget::zoomOut,        imageViewer, &ImageViewerV2::zoomOut);
+        connect(this, &ViewerWidget::zoomInCursor,   imageViewer, &ImageViewerV2::zoomInCursor);
+        connect(this, &ViewerWidget::zoomOutCursor,  imageViewer, &ImageViewerV2::zoomOutCursor);
+        connect(this, &ViewerWidget::scrollUp,       imageViewer, &ImageViewerV2::scrollUp);
+        connect(this, &ViewerWidget::scrollDown,     imageViewer, &ImageViewerV2::scrollDown);
+        connect(this, &ViewerWidget::scrollLeft,     imageViewer, &ImageViewerV2::scrollLeft);
+        connect(this, &ViewerWidget::scrollRight,    imageViewer, &ImageViewerV2::scrollRight);
+        connect(this, &ViewerWidget::fitWindow,      imageViewer, &ImageViewerV2::setFitWindow);
+        connect(this, &ViewerWidget::fitWidth,       imageViewer, &ImageViewerV2::setFitWidth);
+        connect(this, &ViewerWidget::fitOriginal,    imageViewer, &ImageViewerV2::setFitOriginal);
+        connect(this, &ViewerWidget::fitWindowStretch, imageViewer, &ImageViewerV2::setFitWindowStretch);
+        connect(imageViewer, &ImageViewerV2::draggedOut, this, &ViewerWidget::draggedOut);
         imageViewer->setAttribute(Qt::WA_TransparentForMouseEvents, false);
     } else {
-        disconnect(this, &ViewerWidget::zoomIn,        imageViewer.get(), &ImageViewerV2::zoomIn);
-        disconnect(this, &ViewerWidget::zoomOut,       imageViewer.get(), &ImageViewerV2::zoomOut);
-        disconnect(this, &ViewerWidget::zoomInCursor,  imageViewer.get(), &ImageViewerV2::zoomInCursor);
-        disconnect(this, &ViewerWidget::zoomOutCursor, imageViewer.get(), &ImageViewerV2::zoomOutCursor);
-        disconnect(this, &ViewerWidget::scrollUp,      imageViewer.get(), &ImageViewerV2::scrollUp);
-        disconnect(this, &ViewerWidget::scrollDown,    imageViewer.get(), &ImageViewerV2::scrollDown);
-        disconnect(this, &ViewerWidget::scrollLeft,    imageViewer.get(), &ImageViewerV2::scrollLeft);
-        disconnect(this, &ViewerWidget::scrollRight,   imageViewer.get(), &ImageViewerV2::scrollRight);
-        disconnect(this, &ViewerWidget::fitWindow,     imageViewer.get(), &ImageViewerV2::setFitWindow);
-        disconnect(this, &ViewerWidget::fitWidth,      imageViewer.get(), &ImageViewerV2::setFitWidth);
-        disconnect(this, &ViewerWidget::fitOriginal,   imageViewer.get(), &ImageViewerV2::setFitOriginal);
-        disconnect(this, &ViewerWidget::fitWindowStretch, imageViewer.get(), &ImageViewerV2::setFitWindowStretch);
-        disconnect(imageViewer.get(), &ImageViewerV2::draggedOut, this, &ViewerWidget::draggedOut);
+        disconnect(this, &ViewerWidget::zoomIn,        imageViewer, &ImageViewerV2::zoomIn);
+        disconnect(this, &ViewerWidget::zoomOut,       imageViewer, &ImageViewerV2::zoomOut);
+        disconnect(this, &ViewerWidget::zoomInCursor,  imageViewer, &ImageViewerV2::zoomInCursor);
+        disconnect(this, &ViewerWidget::zoomOutCursor, imageViewer, &ImageViewerV2::zoomOutCursor);
+        disconnect(this, &ViewerWidget::scrollUp,      imageViewer, &ImageViewerV2::scrollUp);
+        disconnect(this, &ViewerWidget::scrollDown,    imageViewer, &ImageViewerV2::scrollDown);
+        disconnect(this, &ViewerWidget::scrollLeft,    imageViewer, &ImageViewerV2::scrollLeft);
+        disconnect(this, &ViewerWidget::scrollRight,   imageViewer, &ImageViewerV2::scrollRight);
+        disconnect(this, &ViewerWidget::fitWindow,     imageViewer, &ImageViewerV2::setFitWindow);
+        disconnect(this, &ViewerWidget::fitWidth,      imageViewer, &ImageViewerV2::setFitWidth);
+        disconnect(this, &ViewerWidget::fitOriginal,   imageViewer, &ImageViewerV2::setFitOriginal);
+        disconnect(this, &ViewerWidget::fitWindowStretch, imageViewer, &ImageViewerV2::setFitWindowStretch);
+        disconnect(imageViewer, &ImageViewerV2::draggedOut, this, &ViewerWidget::draggedOut);
         imageViewer->setAttribute(Qt::WA_TransparentForMouseEvents, true);
         hideContextMenu();
     }
@@ -209,18 +230,18 @@ bool ViewerWidget::interactionEnabled() {
     return mInteractionEnabled;
 }
 
-bool ViewerWidget::showImage(std::unique_ptr<QPixmap> pixmap) {
-    if(!pixmap)
+bool ViewerWidget::showImage(const QPixmap& pixmap) {
+    if(pixmap.isNull())
         return false;
     stopPlayback();
     videoControls->hide();
     enableImageViewer();
-    imageViewer->showImage(std::move(pixmap));
+    imageViewer->showImage(pixmap);
     hideCursorTimed(false);
     return true;
 }
 
-bool ViewerWidget::showAnimation(std::shared_ptr<QMovie> movie) {
+bool ViewerWidget::showAnimation(const std::shared_ptr<QMovie>& movie) {
     if(!movie)
         return false;
     stopPlayback();
@@ -233,7 +254,7 @@ bool ViewerWidget::showAnimation(std::shared_ptr<QMovie> movie) {
 bool ViewerWidget::showVideo(QString file) {
     stopPlayback();
     enableVideoPlayer();
-    videoPlayer->showVideo(file);
+    videoPlayer->showVideo(std::move(file));
     hideCursorTimed(false);
     return true;
 }
@@ -271,8 +292,9 @@ ImageFitMode ViewerWidget::fitMode() {
     return imageViewer->fitMode();
 }
 
-void ViewerWidget::onScalingFinished(std::unique_ptr<QPixmap> scaled) {
-    imageViewer->setScaledPixmap(std::move(scaled));
+void ViewerWidget::onScalingFinished(const QPixmap& scaled) {
+    // 修复：改为常引用，并移除 std::move
+    imageViewer->setScaledPixmap(scaled);
 }
 
 void ViewerWidget::closeImage() {
@@ -283,14 +305,14 @@ void ViewerWidget::closeImage() {
 
 void ViewerWidget::pauseResumePlayback() {
     if(currentWidget == VIDEOPLAYER)
-        videoPlayer.get()->pauseResume();
+        videoPlayer->pauseResume();
     else if(imageViewer->hasAnimation())
         imageViewer->pauseResume();
 }
 
 void ViewerWidget::seek(int pos) {
     if(currentWidget == VIDEOPLAYER) {
-        videoPlayer.get()->seek(pos);
+        videoPlayer->seek(pos);
     } else if(imageViewer->hasAnimation()) {
         imageViewer->stopAnimation();
         imageViewer->showAnimationFrame(pos);
@@ -299,22 +321,22 @@ void ViewerWidget::seek(int pos) {
 
 void ViewerWidget::seekRelative(int pos) {
     if(currentWidget == VIDEOPLAYER)
-        videoPlayer.get()->seekRelative(pos);
+        videoPlayer->seekRelative(pos);
 }
 
 void ViewerWidget::seekBackward() {
     if(currentWidget == VIDEOPLAYER)
-        videoPlayer.get()->seekRelative(-10);
+        videoPlayer->seekRelative(-10);
 }
 
 void ViewerWidget::seekForward() {
     if(currentWidget == VIDEOPLAYER)
-        videoPlayer.get()->seekRelative(10);
+        videoPlayer->seekRelative(10);
 }
 
 void ViewerWidget::frameStep() {
     if(currentWidget == VIDEOPLAYER)
-        videoPlayer.get()->frameStep();
+        videoPlayer->frameStep();
     else if(imageViewer->hasAnimation()) {
         imageViewer->stopAnimation();
         imageViewer->nextFrame();
@@ -323,7 +345,7 @@ void ViewerWidget::frameStep() {
 
 void ViewerWidget::frameStepBack() {
     if(currentWidget == VIDEOPLAYER)
-        videoPlayer.get()->frameStepBack();
+        videoPlayer->frameStepBack();
     else if(imageViewer->hasAnimation()) {
         imageViewer->stopAnimation();
         imageViewer->prevFrame();
@@ -353,9 +375,9 @@ bool ViewerWidget::isDisplaying() {
         return true;
     if(currentWidget == VIDEOPLAYER)
         return true;
-    else
-        return false;
+    return false;
 }
+
 
 bool ViewerWidget::lockZoomEnabled() {
     return imageViewer->lockZoomEnabled();
@@ -382,16 +404,26 @@ void ViewerWidget::mouseReleaseEvent(QMouseEvent *event) {
 
 void ViewerWidget::mouseMoveEvent(QMouseEvent *event) {
     mWaylandCursorWorkaround = false;
-    if(!(event->buttons() & Qt::LeftButton) && !(event->buttons() & Qt::RightButton)) {
+
+    const bool noButton =
+        !(event->buttons() & Qt::LeftButton) &&
+        !(event->buttons() & Qt::RightButton);
+
+    if(noButton) {
         showCursor();
         hideCursorTimed(true);
     }
+
     if(currentWidget == VIDEOPLAYER || imageViewer->hasAnimation()) {
-        if(videoControlsArea().contains(event->pos()))
+        const QPoint pos = event->position().toPoint();
+        const QRect area = videoControlsArea();
+
+        if(area.contains(pos))
             videoControls->show();
         else
             videoControls->hide();
     }
+
     event->ignore();
 }
 
@@ -402,46 +434,58 @@ void ViewerWidget::hideCursorTimed(bool restartTimer) {
 
 void ViewerWidget::hideCursor() {
     cursorTimer.stop();
-    // ignore if we have something else open like settings window
+
     if(!isDisplaying() || !isActiveWindow())
         return;
-    // ignore when menu is up
+
     if(contextMenu && contextMenu->isVisible())
         return;
-    if(settings->cursorAutohide()) {
-        // force hide on wayland until we can get the cursor pos
-        if(mWaylandCursorWorkaround) {
+
+    if(!settings->cursorAutohide())
+        return;
+
+    if(mWaylandCursorWorkaround) {
+        setCursor(QCursor(Qt::BlankCursor));
+        videoControls->hide();
+        return;
+    }
+
+    const QPoint globalPos = QCursor::pos();
+    const QPoint pos = mapFromGlobal(globalPos);
+
+    if(clickZoneOverlay->leftZone().contains(pos) ||
+       clickZoneOverlay->rightZone().contains(pos))
+        return;
+
+    // O(1) 替代 widgetAt 的 O(n) 遍历
+    bool inTarget = false;
+
+    if(imageViewer && imageViewer->viewport()) {
+        const QPoint p = imageViewer->viewport()->mapFrom(this, pos);
+        if(imageViewer->viewport()->rect().contains(p))
+            inTarget = true;
+    }
+
+    if(!inTarget && videoPlayer && videoPlayer->getPlayer()) {
+        auto *player = videoPlayer->getPlayer().get();
+        const QPoint p = player->mapFrom(this, pos);
+        if(player->rect().contains(p))
+            inTarget = true;
+    }
+
+    if(inTarget) {
+        if(!videoControls->isVisible() || !videoControlsArea().contains(pos)) {
             setCursor(QCursor(Qt::BlankCursor));
             videoControls->hide();
-        } else {
-            QPoint posMapped = mapFromGlobal(QCursor::pos());
-            //if(settings->enableClickZoneThing())
-            // ignore when we are hovering the click zone
-            if(clickZoneOverlay->leftZone().contains(posMapped) ||
-                clickZoneOverlay->leftZone().contains(posMapped))
-            {
-                return;
-            }
-
-            // only hide when we are under viewer or player widget
-            QWidget *w = qApp->widgetAt(QCursor::pos());
-            if(w && (w == imageViewer.get()->viewport() || w == videoPlayer->getPlayer().get())) {
-                if(!videoControls->isVisible() || !videoControlsArea().contains(posMapped)) {
-                    setCursor(QCursor(Qt::BlankCursor));
-                    videoControls->hide();
-                }
-            }
         }
     }
 }
 
 QRect ViewerWidget::videoControlsArea() {
-    QRect vcontrolsRect;
     if(settings->panelEnabled() && settings->panelPosition() == PANEL_BOTTOM)
-        vcontrolsRect = QRect(0, 0, width(), 160); // inverted (top)
-    else
-        vcontrolsRect = QRect(0, height() - 160, width(), height());
-    return vcontrolsRect;
+        return QRect(0, 0, width(), 160);
+
+    return QRect(0, height() - 160, width(), 160);
 }
 
 // click zone input crutch
@@ -450,78 +494,85 @@ QRect ViewerWidget::videoControlsArea() {
 // cause they won't propagate to the ImageViewer, only to overlay's container (this widget)
 // so we just grab them before they reach ImageViewer and do the needful
 bool ViewerWidget::eventFilter(QObject *object, QEvent *event) {
-    // catch press and doubleclick
-    // force doubleclick to act as press event for click zones
-    if(event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonDblClick) {
-        // disable feature for very small windows
+    const auto type = event->type();
+
+    if(type == QEvent::MouseButtonPress || type == QEvent::MouseButtonDblClick) {
         if(width() <= 250)
             return false;
 
-        auto mouseEvent = dynamic_cast<QMouseEvent*>(event);
+        auto *mouseEvent = static_cast<QMouseEvent*>(event);
+
         if(mouseEvent->button() != Qt::LeftButton || mouseEvent->modifiers()) {
             clickZoneOverlay->disableHighlight();
             return false;
         }
-        if(clickZoneOverlay->leftZone().contains(mouseEvent->pos())) {
+
+        const QPoint pos = mouseEvent->position().toPoint();
+
+        if(clickZoneOverlay->leftZone().contains(pos)) {
             clickZoneOverlay->setPressed(true);
             clickZoneOverlay->highlightLeft();
-            imageViewer.get()->disableDrags();
+            imageViewer->disableDrags();
             actionManager->invokeAction("prevImage");
-            return true; // do not pass the event to imageViewer
+            return true;
         }
-        if(clickZoneOverlay->rightZone().contains(mouseEvent->pos())) {
+
+        if(clickZoneOverlay->rightZone().contains(pos)) {
             clickZoneOverlay->setPressed(true);
             clickZoneOverlay->highlightRight();
-            imageViewer.get()->disableDrags();
+            imageViewer->disableDrags();
             actionManager->invokeAction("nextImage");
             return true;
         }
     }
-    // right click produces QEvent::ContextMenu instead of QEvent::MouseButtonPress
-    // this is NOT a QMouseEvent
-    if(event->type() == QEvent::ContextMenu) {
+
+    if(type == QEvent::ContextMenu) {
         clickZoneOverlay->disableHighlight();
         return false;
     }
 
-    if(event->type() == QEvent::MouseButtonRelease) {
+    if(type == QEvent::MouseButtonRelease) {
         clickZoneOverlay->setPressed(false);
-        imageViewer.get()->enableDrags();
+        imageViewer->enableDrags();
     }
 
-    if(event->type() == QEvent::MouseMove || event->type() == QEvent::Enter) {
-        QPoint mousePos;
-        if(event->type() == QEvent::MouseMove) {
-            auto mouseEvent = dynamic_cast<QMouseEvent*>(event);
-            mousePos = mouseEvent->pos();
+    if(type == QEvent::MouseMove || type == QEvent::Enter) {
+        QPoint pos;
+
+        if(type == QEvent::MouseMove) {
+            auto *mouseEvent = static_cast<QMouseEvent*>(event);
             if(mouseEvent->buttons())
                 return false;
+            pos = mouseEvent->position().toPoint();
         } else {
-            auto enterEvent = dynamic_cast<QEnterEvent*>(event);
-            mousePos = enterEvent->pos();
+            auto *enterEvent = static_cast<QEnterEvent*>(event);
+            pos = enterEvent->position().toPoint();
         }
-        if(clickZoneOverlay->leftZone().contains(mousePos)) {
+
+        if(clickZoneOverlay->leftZone().contains(pos)) {
             clickZoneOverlay->setPressed(false);
             clickZoneOverlay->highlightLeft();
             setCursor(Qt::PointingHandCursor);
             return true;
-        } else if(clickZoneOverlay->rightZone().contains(mousePos)) {
+        }
+
+        if(clickZoneOverlay->rightZone().contains(pos)) {
             clickZoneOverlay->setPressed(false);
             clickZoneOverlay->highlightRight();
             setCursor(Qt::PointingHandCursor);
             return true;
-        } else {
-            clickZoneOverlay->disableHighlight();
-            setCursor(Qt::ArrowCursor);
         }
-    }
 
-    if(event->type() == QEvent::Leave) {
         clickZoneOverlay->disableHighlight();
         setCursor(Qt::ArrowCursor);
     }
 
-    return false; // send event to imageViewer / videoplayer
+    if(type == QEvent::Leave) {
+        clickZoneOverlay->disableHighlight();
+        setCursor(Qt::ArrowCursor);
+    }
+
+    return false;
 }
 
 void ViewerWidget::showCursor() {
@@ -538,8 +589,8 @@ void ViewerWidget::showContextMenu() {
 void ViewerWidget::showContextMenu(QPoint pos) {
     if(isVisible() && interactionEnabled()) {
         if(!contextMenu) {
-            contextMenu.reset(new ContextMenu(this));
-            connect(contextMenu.get(), &ContextMenu::showScriptSettings, this, &ViewerWidget::showScriptSettings);
+            contextMenu = new ContextMenu(this);
+            connect(contextMenu, &ContextMenu::showScriptSettings, this, &ViewerWidget::showScriptSettings);
         }
         contextMenu->setImageEntriesEnabled(isDisplaying());
         if(!contextMenu->isVisible())
@@ -563,7 +614,7 @@ void ViewerWidget::readSettings() {
     } else {
         imageViewer->viewport()->removeEventFilter(this);
         videoPlayer->removeEventFilter(this);
-        imageViewer.get()->enableDrags();
+        imageViewer->enableDrags();
         clickZoneOverlay->hide();
     }
 }

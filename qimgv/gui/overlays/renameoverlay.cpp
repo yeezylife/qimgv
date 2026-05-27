@@ -15,8 +15,13 @@ RenameOverlay::RenameOverlay(FloatingWidgetContainer *parent) :
     setPosition(FloatingWidgetPosition::CENTER);
     setAcceptKeyboardFocus(true);
 
-    keyFilter.append(actionManager->shortcutsForAction("exit"));
-    keyFilter.append(actionManager->shortcutsForAction("renameFile"));
+    auto exitShortcuts = actionManager->shortcutsForAction("exit");
+    auto renameShortcuts = actionManager->shortcutsForAction("renameFile");
+    keyFilter.reserve(exitShortcuts.size() + renameShortcuts.size());
+    for (const auto &s : exitShortcuts)
+        keyFilter.insert(s);
+    for (const auto &s : renameShortcuts)
+        keyFilter.insert(s);
 
     hide();
     if(parent)
@@ -37,7 +42,7 @@ void RenameOverlay::hide() {
     OverlayWidget::hide();
 }
 
-void RenameOverlay::setName(QString name) {
+void RenameOverlay::setName(const QString &name) {
     ui->fileName->setText(name);
     origName = name;
     selectName();
@@ -58,10 +63,10 @@ void RenameOverlay::recalculateGeometry() {
 }
 
 void RenameOverlay::selectName() {
-    int end = ui->fileName->text().lastIndexOf(".");
+    qsizetype end = ui->fileName->text().lastIndexOf(".");
     if(end < 0)
         end = ui->fileName->text().size();
-    ui->fileName->setSelection(0, end);
+    ui->fileName->setSelection(0, static_cast<int>(end));
 }
 
 void RenameOverlay::rename() {
@@ -94,6 +99,6 @@ void RenameOverlay::keyPressEvent(QKeyEvent *event) {
 
 void RenameOverlay::mousePressEvent(QMouseEvent *event) {
     event->accept();
-    if(qApp->widgetAt(mapToGlobal(event->pos())) == this)
-        this->onCancel();
+    if(!backdrop && !rect().contains(event->position().toPoint()))
+        onCancel();
 }

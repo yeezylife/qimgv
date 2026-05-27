@@ -1,52 +1,57 @@
 #include "sharedresources.h"
 
-// TODO: is there a point in doing this? qt does implicit sharing for pixmaps? test
+// 资源路径常量（避免重复构造 QString）
+namespace {
+    constexpr const char* PATH_LOADING      = ":/res/icons/common/other/loading72.png";
+    constexpr const char* PATH_LOADING_2X   = ":/res/icons/common/other/loading72@2x.png";
 
-SharedResources *shrRes = nullptr;
+    constexpr const char* PATH_ERROR        = ":/res/icons/common/other/loading-error72.png";
+    constexpr const char* PATH_ERROR_2X     = ":/res/icons/common/other/loading-error72@2x.png";
+}
 
-SharedResources::SharedResources()
+SharedResources& SharedResources::getInstance() noexcept
 {
+    static SharedResources instance;
+    return instance;
 }
 
-SharedResources::~SharedResources() {
-    delete shrRes;
-}
+QPixmap& SharedResources::getPixmap(ShrIcon icon, qreal dpr)
+{
+    // 指针选择提前完成，减少后续分支
+    std::unique_ptr<QPixmap>* target =
+        (icon == SHR_ICON_ERROR) ? &mLoadingErrorIcon72 : &mLoadingIcon72;
 
-QPixmap *SharedResources::getPixmap(ShrIcon icon, qreal dpr) {
-    QPixmap *pixmap;
-    QString path;
-    if(icon == ShrIcon::SHR_ICON_ERROR) {
-        path = ":/res/icons/common/other/loading-error72.png";
-        pixmap = mLoadingErrorIcon72;
+    if (*target) {
+        return **target;
+    }
+
+    // DPR 判断（避免重复比较）
+    const bool highDpr = (dpr >= 1.001);
+
+    const char* path;
+    qreal targetDpr = 1.0;
+
+    if (icon == SHR_ICON_ERROR) {
+        path = highDpr ? PATH_ERROR_2X : PATH_ERROR;
     } else {
-        path = ":/res/icons/common/other/loading72.png";
-        pixmap = mLoadingIcon72;
+        path = highDpr ? PATH_LOADING_2X : PATH_LOADING;
     }
-    if(pixmap)
-        return pixmap;
 
-    qreal pixmapDrawScale;
-    if(dpr >= (1.0 + 0.001)) {
-        path.replace(".", "@2x.");
-        pixmap = new QPixmap(path);
-        if(dpr >= (2.0 - 0.001))
-            pixmapDrawScale = dpr;
-        else
-            pixmapDrawScale = 2.0;
-        pixmap->setDevicePixelRatio(pixmapDrawScale);
-    } else {
-        pixmap = new QPixmap(path);
+    if (highDpr) {
+        targetDpr = (dpr >= 1.999) ? dpr : 2.0;
     }
-    if(icon == ShrIcon::SHR_ICON_ERROR)
-        mLoadingErrorIcon72 = pixmap;
-    else
-        mLoadingIcon72 = pixmap;
-    return pixmap;
+
+    auto pixmap = std::make_unique<QPixmap>(QString::fromLatin1(path));
+
+    if (!pixmap->isNull() && targetDpr != 1.0) {
+        pixmap->setDevicePixelRatio(targetDpr);
+    }
+
+    *target = std::move(pixmap);
+    return **target;
 }
 
-SharedResources *SharedResources::getInstance() {
-    if(!shrRes) {
-        shrRes = new SharedResources();
-    }
-    return shrRes;
+const QPixmap& SharedResources::getPixmap(ShrIcon icon, qreal dpr) const
+{
+    return const_cast<SharedResources*>(this)->getPixmap(icon, dpr);
 }

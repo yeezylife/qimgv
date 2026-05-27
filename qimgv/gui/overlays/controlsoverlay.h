@@ -17,12 +17,14 @@ public slots:
     void show();
 
 private:
-    QHBoxLayout layout;
-    ActionButton *closeButton, *settingsButton, *folderViewButton;
+    QHBoxLayout *layout;
+    ActionButton *minimizeButton, *windowModeButton, *closeButton;
     QGraphicsOpacityEffect *fadeEffect;
     QPropertyAnimation *fadeAnimation;
     QSize contentsSize();
     void fitToContents();
+    void recalculateGeometryInternal();
+    QSize mCachedContentsSize;
 
 protected:
     virtual void recalculateGeometry();

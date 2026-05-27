@@ -1,5 +1,4 @@
 #pragma once
-
 #include <QObject>
 #include "cache/cache.h"
 #include "directorymanager/directorymanager.h"
@@ -12,69 +11,54 @@ class DirectoryModel : public QObject {
 public:
     explicit DirectoryModel(QObject *parent = nullptr);
     ~DirectoryModel();
-
     Scaler *scaler;
-
-    void load(QString filePath, bool asyncHint);
-    void preload(QString filePath);
-
+    void load(const QString &filePath, bool asyncHint);
+    void preload(const QString &filePath);
     int fileCount() const;
     int dirCount() const;
-    int indexOfFile(QString filePath) const;
-    int indexOfDir(QString filePath) const;
-    QString fileNameAt(int index) const;
-    bool containsFile(QString filePath) const;
+    int indexOfFile(const QString &filePath) const;
+    int indexOfDir(const QString &filePath) const;
+    const QString &fileNameAt(int index) const;
+    bool containsFile(const QString &filePath) const;
     bool isEmpty() const;
-    QString nextOf(QString filePath) const;
-    QString prevOf(QString filePath) const;
-    QString firstFile() const;
-    QString lastFile() const;
-    QDateTime lastModified(QString filePath) const;
-
-    bool forceInsert(QString filePath);
+    const QString &nextOf(const QString &filePath) const;
+    const QString &prevOf(const QString &filePath) const;
+    const QString &firstFile() const;
+    const QString &lastFile() const;
+    const QDateTime lastModified(const QString &filePath) const;
+    bool forceInsert(const QString &filePath);
     void copyFileTo(const QString &srcFile, const QString &destDirPath, bool force, FileOpResult &result);
     void moveFileTo(const QString &srcFile, const QString &destDirPath, bool force, FileOpResult &result);
     void renameEntry(const QString &oldFilePath, const QString &newName, bool force, FileOpResult &result);
     void removeFile(const QString &filePath, bool trash, FileOpResult &result);
     void removeDir(const QString &dirPath, bool trash, bool recursive, FileOpResult &result);
-
-    bool setDirectory(QString);
-
+    bool setDirectory(const QString &path);
     void unload(int index);
-
     bool loaderBusy() const;
-
     std::shared_ptr<Image> getImageAt(int index);
-    std::shared_ptr<Image> getImage(QString filePath);
-
-    void updateImage(QString filePath, std::shared_ptr<Image> img);
-
+    std::shared_ptr<Image> getImage(const QString &filePath);
+    void updateImage(const QString &filePath, const std::shared_ptr<Image> &img);
     void setSortingMode(SortingMode mode);
     SortingMode sortingMode() const;
-
-    QString directoryPath() const;
-    void unload(QString filePath);
+    const QString directoryPath() const;
+    void unload(const QString &filePath);
     bool isLoaded(int index) const;
-    bool isLoaded(QString filePath) const;
-    void reload(QString filePath);
-    QString filePathAt(int index) const;
-    void unloadExcept(QString filePath, bool keepNearby);
+    bool isLoaded(const QString& filePath) const;
+    void reload(const QString &filePath);
+    const QString &filePathAt(int index) const;
     const FSEntry &fileEntryAt(int index) const;
-
-    int totalCount() const;
-    QString dirNameAt(int index) const;
-    QString dirPathAt(int index) const;
-
+    size_t totalCount() const;
+    const QString &dirNameAt(int index) const;
+    const QString &dirPathAt(int index) const;
     bool autoRefresh();
-
     bool saveFile(const QString &filePath);
     bool saveFile(const QString &filePath, const QString &destPath);
-
-    bool containsDir(QString dirPath) const;
+    bool containsDir(const QString &dirPath) const;
     FileListSource source();
+
 signals:
-    void fileRemoved(QString filePath, int index);
-    void fileRenamed(QString fromPath, int indexFrom, QString toPath, int indexTo);
+    void fileRemoved(const QString &filePath, int index);
+    void fileRenamed(const QString &fromPath, int indexFrom, const QString &toPath, int indexTo);
     void fileAdded(QString filePath);
     void fileModified(QString filePath);
     void dirRemoved(QString dirPath, int index);
@@ -94,10 +78,10 @@ private:
     FileListSource fileListSource;
 
 private slots:
-    void onImageReady(std::shared_ptr<Image> img, const QString &path);
+    void onImageReady(const std::shared_ptr<Image> &img, const QString &path);
     void onSortingChanged();
-    void onFileAdded(QString filePath);
-    void onFileRemoved(QString filePath, int index);
-    void onFileRenamed(QString fromPath, int indexFrom, QString toPath, int indexTo);
-    void onFileModified(QString filePath);
+    void onFileAdded(const QString &filePath);
+    void onFileRemoved(const QString &filePath, int index);
+    void onFileRenamed(const QString &fromPath, int indexFrom, const QString &toPath, int indexTo);
+    void onFileModified(const QString &filePath);
 };

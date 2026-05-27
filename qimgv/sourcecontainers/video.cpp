@@ -1,81 +1,54 @@
 #include "video.h"
-#include <time.h>
 
-Video::Video(QString _path) : Image(_path) {
-    Video::load();
+Video::Video(QString _path) : Image(std::move(_path)) {
+    loadInternal();
 }
 
 Video::Video(std::unique_ptr<DocumentInfo> _info) : Image(std::move(_info)) {
-    Video::load();
+    loadInternal();
 }
 
-void Video::load() {
-    if(isLoaded())
+void Video::loadInternal() {
+    if (isLoaded())
         return;
 
-    /*
-    auto mpvBinary = settings->mpvBinary();
-    if(mpvBinary.isEmpty())
-        return;
-    // Get resolution from ffmpeg (so we don't have to ask videoplayer)
-    QString command = "\"" + mpvBinary + "\"" + " -i " + "\"" + mDocInfo->filePath() + "\"";
-    QString filePathEsc = mDocInfo->filePath();
-    filePathEsc.replace("%", "%%");
-    QProcess process;
-    process.setProcessChannelMode(QProcess::MergedChannels);
-    process.start(settings->mpvBinary(), QStringList() << "-i" << filePathEsc);
-    process.waitForFinished(100);
-    QByteArray out = process.readAllStandardOutput();
-
-    QRegExp expResolution("[0-9]+x[0-9]+");
-    QRegExp expWidth("[0-9]+\\B");
-    QRegExp expHeight("\\B+[0-9]+$");
-    expResolution.indexIn(out);
-    QString res = expResolution.cap();
-    expWidth.indexIn(res);
-    expHeight.indexIn(res);
-    QString wt = expWidth.cap();
-    QString ht = expHeight.cap();
-
-    srcWidth = wt.toUInt();
-    srcHeight = ht.toUInt();
-
-    qDebug() << "zzzz" << wt << ht << filePathEsc << settings->mpvBinary();
-    */
+    // Video metadata resolution is not available here without an external decoder.
+    // Keep the loader lightweight and avoid expensive external calls during container creation.
+    srcWidth = 0;
+    srcHeight = 0;
     mLoaded = true;
 }
 
-bool Video::save(QString destPath) {
-    Q_UNUSED(destPath)
-    qDebug() << "Saving video is unsupported.";
+void Video::load() {
+    loadInternal();
+}
+
+bool Video::save(QString /*destPath*/) {
     return false;
 }
 
 bool Video::save() {
-    qDebug() << "Saving video is unsupported.";
     return false;
 }
 
-std::unique_ptr<QPixmap> Video::getPixmap() {
-    qDebug() << "[Video] getPixmap() is not implemented.";
-    //TODO: find out some easy way to get frames from video source
-    return nullptr;
+void Video::getPixmap(QPixmap& outPixmap) const {
+    static const QPixmap emptyPixmap;
+    outPixmap = emptyPixmap;
 }
 
-std::shared_ptr<const QImage> Video::getImage() {
-    qDebug() << "[Video] getImage() is not implemented.";
-    //TODO: find out some easy way to get frames from video source
-    return nullptr;
+std::shared_ptr<const QImage> Video::getImage() const {
+    static const std::shared_ptr<const QImage> emptyImage = std::make_shared<const QImage>();
+    return emptyImage;
 }
 
-int Video::height() {
-    return srcHeight;
+int Video::height() const {
+    return static_cast<int>(srcHeight);
 }
 
-int Video::width() {
-    return srcWidth;
+int Video::width() const {
+    return static_cast<int>(srcWidth);
 }
 
-QSize Video::size() {
-    return QSize(srcWidth, srcHeight);
+QSize Video::size() const {
+    return QSize(static_cast<int>(srcWidth), static_cast<int>(srcHeight));
 }

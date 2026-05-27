@@ -4,6 +4,7 @@
 #include <mpv/client.h>
 
 #include <cstring>
+#include <memory>
 
 #include <QVariant>
 #include <QString>
@@ -19,28 +20,21 @@ namespace qt {
 class Handle
 {
     struct container {
-        container(mpv_handle *h) : mpv(h) {}
+        explicit container(mpv_handle *h) noexcept : mpv(h) {}
         ~container() { mpv_terminate_destroy(mpv); }
         mpv_handle *mpv;
     };
     QSharedPointer<container> sptr;
 public:
-    // Construct a new Handle from a raw mpv_handle with refcount 1. If the
-    // last Handle goes out of scope, the mpv_handle will be destroyed with
-    // mpv_terminate_destroy().
-    // Never destroy the mpv_handle manually when using this wrapper. You
-    // will create dangling pointers. Just let the wrapper take care of
-    // destroying the mpv_handle.
-    // Never create multiple wrappers from the same raw mpv_handle; copy the
-    // wrapper instead (that's what it's for).
-    static Handle FromRawHandle(mpv_handle *handle) {
+    [[nodiscard]] static Handle FromRawHandle(mpv_handle *handle) noexcept {
         Handle h;
-        h.sptr = QSharedPointer<container>(new container(handle));
+        // 使用 create 代替 new，既消除了警告，又优化了内存分配
+        h.sptr = QSharedPointer<container>::create(handle);
         return h;
     }
 
     // Return the raw handle; for use with the libmpv C API.
-    operator mpv_handle*() const { return sptr ? (*sptr).mpv : 0; }
+    explicit operator mpv_handle*() const noexcept { return sptr ? (*sptr).mpv : nullptr; }
 };
 
 static inline QVariant node_to_variant(const mpv_node *node)
@@ -76,43 +70,43 @@ static inline QVariant node_to_variant(const mpv_node *node)
 }
 
 struct node_builder {
-    node_builder(const QVariant& v) {
+    explicit node_builder(const QVariant& v) {
         set(&node_, v);
     }
     ~node_builder() {
         free_node(&node_);
     }
-    mpv_node *node() { return &node_; }
+    [[nodiscard]] mpv_node *node() noexcept { return &node_; }
 private:
     Q_DISABLE_COPY(node_builder)
     mpv_node node_;
-    mpv_node_list *create_list(mpv_node *dst, bool is_map, int num) {
+    [[nodiscard]] mpv_node_list *create_list(mpv_node *dst, bool is_map, int num) {
         dst->format = is_map ? MPV_FORMAT_NODE_MAP : MPV_FORMAT_NODE_ARRAY;
         mpv_node_list *list = new mpv_node_list();
         dst->u.list = list;
         if (!list)
             goto err;
-        list->values = new mpv_node[num]();
+        list->values = new mpv_node[static_cast<size_t>(num)]();
         if (!list->values)
             goto err;
         if (is_map) {
-            list->keys = new char*[num]();
+            list->keys = new char*[static_cast<size_t>(num)]();
             if (!list->keys)
                 goto err;
         }
         return list;
     err:
         free_node(dst);
-        return NULL;
+        return nullptr;
     }
-    char *dup_qstring(const QString &s) {
+    [[nodiscard]] char *dup_qstring(const QString &s) {
         QByteArray b = s.toUtf8();
-        char *r = new char[b.size() + 1];
+        char *r = new char[static_cast<size_t>(b.size()) + 1];
         if (r)
-            std::memcpy(r, b.data(), b.size() + 1);
+            std::memcpy(r, b.data(), static_cast<size_t>(b.size()) + 1);
         return r;
     }
-    bool test_type(const QVariant &v, QMetaType::Type t) {
+    [[nodiscard]] static bool test_type(const QVariant &v, QMetaType::Type t) noexcept {
         return v.userType() == static_cast<int>(t);
     }
     void set(mpv_node *dst, const QVariant &src) {
@@ -136,25 +130,27 @@ private:
             dst->u.double_ = src.toDouble();
         } else if (src.canConvert<QVariantList>()) {
             QVariantList qlist = src.toList();
-            mpv_node_list *list = create_list(dst, false, qlist.size());
+            mpv_node_list *list = create_list(dst, false, static_cast<int>(qlist.size()));
             if (!list)
                 goto fail;
-            list->num = qlist.size();
+            list->num = static_cast<int>(qlist.size());
             for (int n = 0; n < qlist.size(); n++)
                 set(&list->values[n], qlist[n]);
         } else if (src.canConvert<QVariantMap>()) {
             QVariantMap qmap = src.toMap();
-            mpv_node_list *list = create_list(dst, true, qmap.size());
+            mpv_node_list *list = create_list(dst, true, static_cast<int>(qmap.size()));
             if (!list)
                 goto fail;
-            list->num = qmap.size();
-            for (int n = 0; n < qmap.size(); n++) {
-                list->keys[n] = dup_qstring(qmap.keys()[n]);
+            list->num = static_cast<int>(qmap.size());
+            const auto keys = qmap.keys();
+            const auto values = qmap.values();
+            for (int n = 0; n < list->num; n++) {
+                list->keys[n] = dup_qstring(keys[n]);
                 if (!list->keys[n]) {
                     free_node(dst);
                     goto fail;
                 }
-                set(&list->values[n], qmap.values()[n]);
+                set(&list->values[n], values[n]);
             }
         } else {
             goto fail;
@@ -199,62 +195,6 @@ struct node_autofree {
     ~node_autofree() { mpv_free_node_contents(ptr); }
 };
 
-/**
- * Return the given property as mpv_node converted to QVariant, or QVariant()
- * on error.
- *
- * @deprecated use get_property() instead
- *
- * @param name the property name
- */
-static inline QVariant get_property_variant(mpv_handle *ctx, const QString &name)
-{
-    mpv_node node;
-    if (mpv_get_property(ctx, name.toUtf8().data(), MPV_FORMAT_NODE, &node) < 0)
-        return QVariant();
-    node_autofree f(&node);
-    return node_to_variant(&node);
-}
-
-/**
- * Set the given property as mpv_node converted from the QVariant argument.
-
- * @deprecated use set_property() instead
- */
-static inline int set_property_variant(mpv_handle *ctx, const QString &name,
-                                       const QVariant &v)
-{
-    node_builder node(v);
-    return mpv_set_property(ctx, name.toUtf8().data(), MPV_FORMAT_NODE, node.node());
-}
-
-/**
- * Set the given option as mpv_node converted from the QVariant argument.
- *
- * @deprecated use set_property() instead
- */
-static inline int set_option_variant(mpv_handle *ctx, const QString &name,
-                                     const QVariant &v)
-{
-    node_builder node(v);
-    return mpv_set_option(ctx, name.toUtf8().data(), MPV_FORMAT_NODE, node.node());
-}
-
-/**
- * mpv_command_node() equivalent. Returns QVariant() on error (and
- * unfortunately, the same on success).
- *
- * @deprecated use command() instead
- */
-static inline QVariant command_variant(mpv_handle *ctx, const QVariant &args)
-{
-    node_builder node(args);
-    mpv_node res;
-    if (mpv_command_node(ctx, node.node(), &res) < 0)
-        return QVariant();
-    node_autofree f(&res);
-    return node_to_variant(&res);
-}
 
 /**
  * This is used to return error codes wrapped in QVariant for functions which

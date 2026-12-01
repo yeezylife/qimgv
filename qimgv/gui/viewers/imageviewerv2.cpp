@@ -115,14 +115,14 @@ void ImageViewerV2::onDPRChanged()
     zoomThreshold = static_cast<int>(dpr * ZOOM_THRESHOLD_FACTOR);
 
     if (!mSourceImage.isNull()) {
-        // Unlike the QGraphicsView backend, there is no swapToOriginalImage()
-        // here: CPU-scaled QImages carry no baked-in DPR, so their texture
-        // pixels remain valid across DPR changes; only the logical destination
-        // rect changes. In-flight results need no explicit invalidation
-        // either: doZoom() invalidates them when the fit scale changes,
-        // requestScaling() does so for animations and scale >=
-        // DIRECT_DRAW_SCALE, and otherwise scaledSizeR() is unchanged, so a
-        // pending result is still valid.
+        // Unlike the QGraphicsView backend, this path deliberately does not
+        // call swapToOriginalImage(): CPU-scaled QImages carry no baked-in
+        // DPR, so their texture pixels remain valid across DPR changes; only
+        // the logical destination rect changes. In-flight results need no
+        // explicit invalidation either: doZoom() invalidates them when the
+        // fit scale changes, requestScaling() does so for animations and
+        // scale >= DIRECT_DRAW_SCALE, and otherwise scaledSizeR() is
+        // unchanged, so a pending result is still valid.
         updateMinScale();
         mSilentScaleChange = true;
         applyFitMode();
@@ -1538,8 +1538,8 @@ QPointF ImageViewerV2::snappedCenter(QPointF center) const
     const QRectF img = imageRectScene();
 
     // 视口尺寸直接用控件逻辑像素：本类从不设置视图变换，缩放只作用于图片矩形。
-    // 不要用 mapToScene(QRect)：该重载按 topLeft/bottomRight 取角，得到的是
-    // width()-1，贴左/上边时算出的可滚动范围偏小，边缘会留下 1px 缝。
+    // 用按 topLeft/bottomRight 取角的矩形反查会得到 width()-1（bottomRight 含
+    // 边界），贴左/上边时算出的可滚动范围偏小，边缘会留下 1px 缝。
     const qreal vW = static_cast<qreal>(width());
     const qreal vH = static_cast<qreal>(height());
 
@@ -1989,12 +1989,6 @@ QPointF ImageViewerV2::mapToScene(QPointF viewportPos) const
 {
     return QPointF(mViewCenter.x() + viewportPos.x() - width() / 2.0,
                    mViewCenter.y() + viewportPos.y() - height() / 2.0);
-}
-
-QRectF ImageViewerV2::mapToScene(QRect viewportRect) const
-{
-    return QRectF(mapToScene(viewportRect.topLeft()),
-                  mapToScene(viewportRect.bottomRight()));
 }
 
 QPointF ImageViewerV2::mapFromScene(QPointF scenePos) const

@@ -1,5 +1,6 @@
 #include "imagelib.h"
 #include <memory>
+#include <utility>
 
 void ImageLib::recolor(QPixmap &pixmap, const QColor &color) {
     if (pixmap.isNull()) return;

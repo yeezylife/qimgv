@@ -31,11 +31,11 @@ void ScalerRunnable::run()
         return;
     }
 
-    // 2️⃣ 缩放（统一使用 Qt 平滑变换）
+    // 2️⃣ 缩放（目标尺寸由视图按源图比例算好，必须精确铺满）
     const QImage& sourceImage = *imgPtr;
     const QSize& targetSize = m_request.sizeRef();
 
-    QImage scaled = ImageLib::scaled(sourceImage, targetSize);
+    QImage scaled = ImageLib::scaledExact(sourceImage, targetSize);
 
     // 🚀 缩放结束后再自检一次：单次 resize 调用内部无法中断，
     // 但后续不再需要的格式转换可以省掉
@@ -45,7 +45,7 @@ void ScalerRunnable::run()
         return;
     }
 
-    // 3️⃣ 保留现有缩放/质量逻辑（ImageLib::scaled + SmoothTransformation），
+    // 3️⃣ 保留现有缩放/质量逻辑（ImageLib::scaledExact + SmoothTransformation），
     //    直接交付 QImage 给 Canvas Painter，不再在 worker 里构造 QPixmap。
     emit finished(std::move(scaled), std::move(m_request));
 }

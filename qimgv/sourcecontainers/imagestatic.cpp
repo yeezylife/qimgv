@@ -266,27 +266,6 @@ const QImage& ImageStatic::currentImage() const noexcept {
     return nullImage;
 }
 
-void ImageStatic::getPixmap(QPixmap& outPixmap) const {
-    const QImage &img = currentImage();
-    if(img.isNull()) {
-        outPixmap = QPixmap();
-        return;
-    }
-
-    // 缓存命中：QImage::cacheKey() 在内容变化时自动改变（编辑/撤销/保存后）
-    const qint64 key = img.cacheKey();
-    if(key == mCachedPixmapKey && !mCachedPixmap.isNull()) {
-        outPixmap = mCachedPixmap; // 隐式共享，浅拷贝
-        return;
-    }
-
-    mCachedPixmap = (img.format() == QImage::Format_ARGB32_Premultiplied)
-                        ? QPixmap::fromImage(img, Qt::NoFormatConversion)  // 已是 pixmap 首选格式，省一次整图格式转换
-                        : QPixmap::fromImage(img);
-    mCachedPixmapKey = key;
-    outPixmap = mCachedPixmap;
-}
-
 std::shared_ptr<const QImage> ImageStatic::getSourceImage() const noexcept {
     return image;
 }

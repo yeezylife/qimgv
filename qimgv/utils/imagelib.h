@@ -1,6 +1,7 @@
 #pragma once
 #include <QImage>
 #include <QPainter>
+#include <QPixmap>
 #include <QColor>
 #include <QRect>
 #include <QSize>

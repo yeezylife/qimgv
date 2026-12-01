@@ -23,11 +23,6 @@ bool Video::save() {
     return false;
 }
 
-void Video::getPixmap(QPixmap& outPixmap) const {
-    static const QPixmap emptyPixmap;
-    outPixmap = emptyPixmap;
-}
-
 std::shared_ptr<const QImage> Video::getImage() const {
     static const std::shared_ptr<const QImage> emptyImage = std::make_shared<const QImage>();
     return emptyImage;

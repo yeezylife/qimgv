@@ -21,8 +21,6 @@ public:
     
     using Image::save;
 
-    // 使用 std::optional 表示可能失败的操作
-    void getPixmap(QPixmap& outPixmap) const override;
     std::shared_ptr<const QImage> getSourceImage() const noexcept;
     std::shared_ptr<const QImage> getImage() const noexcept override;
 
@@ -54,8 +52,4 @@ private:
 
     // 加载时缓存的文本元数据（EXIF），保存时复用，避免每次重新打开原文件
     QHash<QString, QString> mTextMetadata;
-
-    // QPixmap 缓存：QImage::cacheKey() 变化时自动失效
-    mutable QPixmap mCachedPixmap;
-    mutable qint64 mCachedPixmapKey = -1;
 };

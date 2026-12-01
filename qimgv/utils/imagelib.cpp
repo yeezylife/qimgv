@@ -119,7 +119,8 @@ QImage ImageLib::exifRotated(QImage src, int orientation) {
 
 // --- 缩放：统一使用 Qt 平滑变换 ---
 
-QImage ImageLib::scaled(QImage source, QSize destSize) {
+// 两个公开入口只差 aspectMode，共用同一条 move 路径
+static QImage scaleImage(QImage source, QSize destSize, Qt::AspectRatioMode aspectMode) {
     if (source.isNull()) return QImage();
 
     if (destSize == source.size()) {
@@ -127,5 +128,15 @@ QImage ImageLib::scaled(QImage source, QSize destSize) {
     }
 
     // 直接交给 Qt 的平滑变换：Qt 6.10.1 已能处理 Format_Indexed8，无需提前转换
-    return source.scaled(destSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    return source.scaled(destSize, aspectMode, Qt::SmoothTransformation);
+}
+
+QImage ImageLib::scaled(QImage source, QSize destSize) {
+    return scaleImage(std::move(source), destSize, Qt::KeepAspectRatio);
+}
+
+// 视图的缩放目标由源图尺寸乘比例取整得到，本身已同比例；必须严格产出请求尺寸，
+// 否则 KeepAspectRatio 的整数取整会少 1px，被视图的精确校验整帧丢弃。
+QImage ImageLib::scaledExact(QImage source, QSize destSize) {
+    return scaleImage(std::move(source), destSize, Qt::IgnoreAspectRatio);
 }

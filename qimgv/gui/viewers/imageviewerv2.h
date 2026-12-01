@@ -213,7 +213,7 @@ private:
     QPoint mouseMoveStartPos;
     QPoint mousePressPos;
     MouseInteractionState mouseInteraction;
-    QPair<QPointF, QPoint> zoomAnchor;
+    QPair<QPointF, QPointF> zoomAnchor;
     bool scaledImageFitsCache;
 
     bool transparencyGrid;
@@ -284,7 +284,7 @@ private:
     // 去抖请求缩放：交互变焦连续触发时只在停顿后算一次（scaleTimer, 80ms）
     void scheduleScaling();
     void doZoom(float newScale, bool center = true);
-    void setZoomAnchor(QPoint viewportPos);
+    void setZoomAnchor(QPointF viewportPos);
     quint64 invalidateScalingRequests();
     // 作废在途 CPU 缩放结果，并解除"同尺寸请求去重"的锁存。
     // 两者必须成对：只作废结果会让之后的同尺寸请求被 qFuzzyCompare 吞掉，

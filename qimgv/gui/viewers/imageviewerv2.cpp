@@ -1584,6 +1584,15 @@ void ImageViewerV2::adjustViewport()
 
     const QPointF centerTarget = viewportCenterScene();
     centerOn(clampViewportCenter(centerTarget));
+
+    // centerOn() 用 QPointF::operator== 判断是否需要重绘，而 Qt 6.9 起该比较
+    // 是模糊相等：调用方先直接改 mViewCenter、再由本函数反查中心时，
+    // viewportCenterScene() 的浮点往返误差会被判成“没变”，centerOn() 提前
+    // 返回，不触发重绘。鼠标拖动走 scrollPrecise()、触控板走
+    // handleTrackpadScroll()，两者都只经过这里，画面会停在旧中心；滚轮和
+    // 方向键另有 update() 所以看起来正常。这里统一补一次重绘：update() 只
+    // 置脏标记，连续鼠标事件会合并为一帧，不增加实际绘制次数。
+    update();
 }
 
 QPointF ImageViewerV2::viewportCenterScene() const

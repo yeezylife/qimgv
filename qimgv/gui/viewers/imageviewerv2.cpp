@@ -1198,7 +1198,7 @@ void ImageViewerV2::adjustZoom(bool zoomIn, bool atCursor)
     if (atCursor && underMouse())
         setZoomAnchor(mapFromGlobal(cursor().pos()));
     else
-        setZoomAnchor(rect().center());
+        setZoomAnchor(QPointF(width() / 2.0, height() / 2.0));
 
     const float current = currentScaleInternal();
 
@@ -1240,11 +1240,11 @@ void ImageViewerV2::adjustZoom(bool zoomIn, bool atCursor)
         imageFitMode = FIT_WINDOW_STRETCH;
 }
 
-void ImageViewerV2::setZoomAnchor(QPoint viewportPos)
+void ImageViewerV2::setZoomAnchor(QPointF viewportPos)
 {
     const QPointF scenePos = mapToScene(viewportPos);
     const qreal safeScale = qMax<qreal>(0.0001, mScale);
-    zoomAnchor = QPair<QPointF, QPoint>(
+    zoomAnchor = QPair<QPointF, QPointF>(
         QPointF(scenePos.x() / safeScale, scenePos.y() / safeScale),
         viewportPos
     );
@@ -1267,11 +1267,9 @@ void ImageViewerV2::zoomAnchored(float newScale)
     const QPointF anchorScene(zoomAnchor.first.x() * static_cast<qreal>(mScale),
                               zoomAnchor.first.y() * static_cast<qreal>(mScale));
 
-    const QPoint mapped =
-        mapFromScene(anchorScene).toPoint();
+    const QPointF mapped = mapFromScene(anchorScene);
 
-    const QPointF diff =
-        QPointF(zoomAnchor.second) - QPointF(mapped);
+    const QPointF diff = zoomAnchor.second - mapped;
 
     // 锚点保持 + 边缘钳制合并为一次 centerOn（原实现由调用方再调 adjustViewport）
     centerOn(clampViewportCenter(sceneCenter - diff));
@@ -1464,7 +1462,7 @@ void ImageViewerV2::fitFree(float scale)
         centerOn(snappedCenter(center));
     } else {
         if (focusIn1to1 == FOCUS_CENTER)
-            setZoomAnchor(rect().center());
+            setZoomAnchor(QPointF(width() / 2.0, height() / 2.0));
         else
             setZoomAnchor(mapFromGlobal(cursor().pos()));
 

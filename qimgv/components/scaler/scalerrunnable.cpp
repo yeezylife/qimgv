@@ -2,8 +2,8 @@
 #include "utils/imagelib.h"
 #include <utility>
 
-ScalerRunnable::ScalerRunnable(const ScalerRequest& request, std::atomic<quint64>* generation)
-    : m_request(request),
+ScalerRunnable::ScalerRunnable(ScalerRequest request, std::atomic<quint64>* generation)
+    : m_request(std::move(request)),
       m_generation(generation)
 {
 }

@@ -100,12 +100,16 @@ public slots:
     void showImage(const QImage& image);
     void showImage(QImage&& image);
     void showAnimation(const std::shared_ptr<ImageAnimated>& animation);
-    // 静态图异步缩放结果：requestToken 用于丢弃快速切图/连续变焦后的过期结果
-    void setScaledImage(const QImage& newFrame, quint64 requestToken);
-    void setScaledImage(QImage&& newFrame, quint64 requestToken);
     void enableDrags();
     void disableDrags();
     void pauseResume();
+
+public:
+    // 只被 ViewerWidget 和本类直接调用（仓库内没有字符串式 connect）：
+    // 保持普通成员函数，将来改签名就不会静默断开连接。
+    // 静态图异步缩放结果：requestToken 用于丢弃快速切图/连续变焦后的过期结果
+    void setScaledImage(const QImage& newFrame, quint64 requestToken);
+    void setScaledImage(QImage&& newFrame, quint64 requestToken);
 
 signals:
     void scalingRequested(QSize size, quint64 requestToken);
@@ -250,7 +254,10 @@ private:
     static constexpr qreal TRACKPAD_SCROLL_MULTIPLIER = 0.7;
     static constexpr qreal WHEEL_SCROLL_MULTIPLIER = 2.0;
     static constexpr int ANIMATION_SPEED = 150;
-    static constexpr float FAST_SCALE_THRESHOLD = 1.0f;
+    // 直绘分界：scale >= 1（1:1 与放大）由 Canvas Painter 直接采样源纹理，
+    // 不请求 CPU 缩放。必须保持 1.0：调大会让 1:1 也白算一次全图 resize，
+    // 调小则放弃 <1 时的平滑 CPU 缩放。
+    static constexpr qreal DIRECT_DRAW_SCALE = 1.0;
     // 后台预解码尚未产出目标帧时的重试间隔
     static constexpr int FRAME_PENDING_RETRY_MS = 10;
 
@@ -278,6 +285,14 @@ private:
     void doZoom(float newScale, bool center = true);
     void setZoomAnchor(QPoint viewportPos);
     quint64 invalidateScalingRequests();
+    // 作废在途 CPU 缩放结果，并解除"同尺寸请求去重"的锁存。
+    // 两者必须成对：只作废结果会让之后的同尺寸请求被 qFuzzyCompare 吞掉，
+    // 画面就会永久停在源图纹理的近似采样上。
+    void invalidatePendingScaling() noexcept
+    {
+        invalidateScalingRequests();
+        lastRequestedScale = -1.0f;
+    }
 
     // 动画缩小播放的缩放帧缓存（按目标尺寸整体失效，容量按内存预算做有界 LRU）
     QImage scaledFrameFor(int frameNumber, const QImage &frame, const QSize &target);

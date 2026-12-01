@@ -917,12 +917,11 @@ void ImageViewerV2::reset()
     mDisplayingScaled = false;
     mScale = 1.0f;
     mViewCenter = QPointF(0, 0);
-    lastRequestedScale = -1.0f;
 
     // Invalidate both the current image lifetime and any pending scaler result.
     ++mImageGeneration;
     ++mDisplaySerial;
-    invalidateScalingRequests();
+    invalidatePendingScaling();
     invalidateImageTexture();
     invalidateSourceTexture();
 
@@ -1131,29 +1130,25 @@ void ImageViewerV2::requestScaling()
     scaleTimer->stop();
 
     const qreal scale = static_cast<qreal>(mScale);
-    if (scale == 1.0 || movie) {
-        lastRequestedScale = -1.0f;
-        invalidateScalingRequests();
+    // 1:1 直出、放大由 Canvas Painter 直接采样、动画帧有自己的缩放帧流水线：
+    // 这三者都不需要后台 CPU 缩放结果，顺手作废在途结果与去重锁存
+    if (movie || scale >= DIRECT_DRAW_SCALE) {
+        invalidatePendingScaling();
         return;
     }
 
-    if (scale < FAST_SCALE_THRESHOLD) {
-        // scaledSizeR() 是设备像素：结果 QImage 会按 dpr 显示，
-        // 若再乘 dpr，换入时尺寸会放大 dpr 倍且像素数多出 dpr² 倍
-        const QSize requested = scaledSizeR();
-        if (requested.isEmpty())
-            return;
-        if (lastRequestedScale > 0 && qFuzzyCompare(1.0 + scale, 1.0 + lastRequestedScale)) {
-            // avoid repeated identical scale requests
-            return;
-        }
-        lastRequestedScale = static_cast<float>(scale);
-        const quint64 token = invalidateScalingRequests();
-        emit scalingRequested(requested, token);
-    } else {
-        lastRequestedScale = -1.0f;
-        invalidateScalingRequests();
+    // scaledSizeR() 是设备像素：结果 QImage 会按 dpr 显示，
+    // 若再乘 dpr，换入时尺寸会放大 dpr 倍且像素数多出 dpr² 倍
+    const QSize requested = scaledSizeR();
+    if (requested.isEmpty())
+        return;
+    if (lastRequestedScale > 0 && qFuzzyCompare(1.0 + scale, 1.0 + lastRequestedScale)) {
+        // avoid repeated identical scale requests
+        return;
     }
+    lastRequestedScale = static_cast<float>(scale);
+    const quint64 token = invalidateScalingRequests();
+    emit scalingRequested(requested, token);
 }
 
 quint64 ImageViewerV2::invalidateScalingRequests()
@@ -1308,8 +1303,9 @@ void ImageViewerV2::doZoom(float newScale, bool center)
 
     mScale = newScale;
     swapToOriginalImage();
-    // Any in-flight CPU downscale targeted the old scale/size.
-    invalidateScalingRequests();
+    // 旧比例/尺寸下的在途结果已无意义；同时清掉去重锁存，否则 80ms 内
+    // 回到相同比例时新请求会被 qFuzzyCompare 吞掉，画面卡在近似采样
+    invalidatePendingScaling();
 
     if (center)
         centerOn(sceneCenterBefore);

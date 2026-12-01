@@ -602,7 +602,6 @@ bool ImageAnimated::jumpToFrame(int frameNumber) {
     }
 
     mCurrentFrame = frameNumber;
-    mCurrentPixmapValid = false;
 
     // 发布给 getImage() 消费者（打印/剪贴板等），仅一次 shared_ptr 原子交换
     std::atomic_store_explicit(&cachedFrame, frame, std::memory_order_release);
@@ -676,22 +675,6 @@ bool ImageAnimated::isDecoding() const {
     return mCtx && mCtx->running.load(std::memory_order_acquire);
 }
 
-QPixmap ImageAnimated::currentPixmap() const {
-    auto frame = frameAt(mCurrentFrame);
-    // 环形缓冲可能已回收当前帧；cachedFrame 始终持有最近一次发布的帧
-    if (!frame)
-        frame = std::atomic_load_explicit(&cachedFrame, std::memory_order_acquire);
-    if (!frame)
-        return QPixmap();
-
-    // 同一帧只做一次 QImage→QPixmap，循环播放时后续直接共享
-    if (!mCurrentPixmapValid) {
-        mCurrentPixmap = QPixmap::fromImage(*frame);
-        mCurrentPixmapValid = true;
-    }
-    return mCurrentPixmap;
-}
-
 bool ImageAnimated::save(QString destPath) {
     QFile file(mPath);
     if (!file.exists()) {
@@ -710,17 +693,6 @@ bool ImageAnimated::save(QString destPath) {
 
 bool ImageAnimated::save() {
     return false;
-}
-
-void ImageAnimated::getPixmap(QPixmap& outPixmap) const {
-    // ✅ 优先使用当前帧的 QPixmap 缓存（同一帧只转换一次）
-    outPixmap = currentPixmap();
-    if (!outPixmap.isNull())
-        return;
-
-    // fallback（极少发生）
-    const QByteArray formatBytes = mDocInfo->format().toLatin1();
-    outPixmap = QPixmap(mPath, formatBytes.constData());
 }
 
 std::shared_ptr<const QImage> ImageAnimated::getImage() const {

@@ -2,7 +2,6 @@
 
 #include <QString>
 #include <QDebug>
-#include <QPixmap>
 #include <memory>
 #include <QObject>
 #include "utils/imagelib.h"
@@ -51,7 +50,6 @@ public:
      }
 
     // --- 纯虚函数接口 ---
-    virtual void getPixmap(QPixmap& outPixmap) const = 0;
     virtual std::shared_ptr<const QImage> getImage() const = 0;
     virtual int height() const = 0;
     virtual int width() const = 0;

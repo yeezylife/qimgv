@@ -115,11 +115,14 @@ void ImageViewerV2::onDPRChanged()
     zoomThreshold = static_cast<int>(dpr * ZOOM_THRESHOLD_FACTOR);
 
     if (!mSourceImage.isNull()) {
-        // CPU-scaled QImages are stored without a baked-in DPR; their texture
-        // pixels are DPR-independent. Only the logical destination rect changes,
-        // so the display texture can be reused. If the fit scale changes,
-        // doZoom() invalidates the old CPU result and requestScaling() computes
-        // a new target.
+        // Unlike the QGraphicsView backend, there is no swapToOriginalImage()
+        // here: CPU-scaled QImages carry no baked-in DPR, so their texture
+        // pixels remain valid across DPR changes; only the logical destination
+        // rect changes. In-flight results need no explicit invalidation
+        // either: doZoom() invalidates them when the fit scale changes,
+        // requestScaling() does so for animations and scale >=
+        // DIRECT_DRAW_SCALE, and otherwise scaledSizeR() is unchanged, so a
+        // pending result is still valid.
         updateMinScale();
         mSilentScaleChange = true;
         applyFitMode();

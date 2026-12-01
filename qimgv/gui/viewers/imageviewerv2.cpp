@@ -1995,11 +1995,6 @@ QPointF ImageViewerV2::mapFromScene(QPointF scenePos) const
                    height() / 2.0 + scenePos.y() - mViewCenter.y());
 }
 
-QRectF ImageViewerV2::mapFromScene(QRectF sceneRect) const
-{
-    return QRectF(mapFromScene(sceneRect.topLeft()), sceneRect.size());
-}
-
 QRectF ImageViewerV2::imageRectViewport() const
 {
     const QSizeF imageSize = displayedLogicalSize();

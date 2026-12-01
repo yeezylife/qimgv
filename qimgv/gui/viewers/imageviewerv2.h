@@ -341,7 +341,6 @@ private:
     QPointF mapToScene(QPoint viewportPos) const;
     QPointF mapToScene(QPointF viewportPos) const;
     QPointF mapFromScene(QPointF scenePos) const;
-    QRectF mapFromScene(QRectF sceneRect) const;
     void centerOn(QPointF scenePos);
     void centerOn(qreal x, qreal y);
 

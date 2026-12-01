@@ -1258,12 +1258,11 @@ void ImageViewerV2::zoomAnchored(float newScale)
 
     if (current == newScale) {
         // 缩放量不变时仍做一次边缘钳制，等价原调用方的 adjustViewport
-        centerOn(clampViewportCenter(mapToScene(rect().center())));
+        centerOn(clampViewportCenter(viewportCenterScene()));
         return;
     }
 
-    const QPoint viewportCenter = rect().center();
-    const QPointF sceneCenter = mapToScene(viewportCenter);
+    const QPointF sceneCenter = viewportCenterScene();
 
     doZoom(newScale, false);
 
@@ -1305,7 +1304,7 @@ void ImageViewerV2::doZoom(float newScale, bool center)
     // 必须在 scale 改变之前计算，否则取到的是缩放后的中心。
     QPointF sceneCenterBefore;
     if (center)
-        sceneCenterBefore = mapToScene(rect().center());
+        sceneCenterBefore = viewportCenterScene();
 
     mScale = newScale;
     swapToOriginalImage();
@@ -1389,7 +1388,7 @@ void ImageViewerV2::fitWidth()
     const int viewportW = width();
     const int viewportH = height();
 
-    QPointF center = mapToScene(rect().center());
+    QPointF center = viewportCenterScene();
     if (qRound(img.width()) <= viewportW)
         center.setX(img.center().x());
     // 高度判断与 viewport 同为逻辑像素（scene 尺寸）：
@@ -1452,7 +1451,7 @@ void ImageViewerV2::fitFree(float scale)
         const QRectF img = imageRectScene();
         const int viewportH = height();
 
-        QPointF center = mapToScene(rect().center());
+        QPointF center = viewportCenterScene();
         if (qRound(img.width()) <= width())
             center.setX(img.center().x());
         // 高度判断与 viewport 同为逻辑像素（scene 尺寸），见 fitWidth() 中的说明
@@ -1538,10 +1537,12 @@ void ImageViewerV2::centerOnPixmap()
 QPointF ImageViewerV2::snappedCenter(QPointF center) const
 {
     const QRectF img = imageRectScene();
-    const QRectF vport = mapToScene(rect());
 
-    const qreal vW = vport.width();
-    const qreal vH = vport.height();
+    // 视口尺寸直接用控件逻辑像素：本类从不设置视图变换，缩放只作用于图片矩形。
+    // 不要用 mapToScene(QRect)：该重载按 topLeft/bottomRight 取角，得到的是
+    // width()-1，贴左/上边时算出的可滚动范围偏小，边缘会留下 1px 缝。
+    const qreal vW = static_cast<qreal>(width());
+    const qreal vH = static_cast<qreal>(height());
 
     // 贴边：以传入的目标中心为基准计算最终 vport，钳制到图片边缘内
     if (img.width() > vW) {
@@ -1584,8 +1585,19 @@ void ImageViewerV2::adjustViewport()
     if (mSourceImage.isNull())
         return;
 
-    const QPointF centerTarget = mapToScene(rect().center());
+    const QPointF centerTarget = viewportCenterScene();
     centerOn(clampViewportCenter(centerTarget));
+}
+
+QPointF ImageViewerV2::viewportCenterScene() const
+{
+    // mViewCenter 以控件宽高的一半为视口中心（800 -> 400），
+    // 而 QRect::center() 在偶数尺寸下返回 (w-1)/2（399）。
+    // 若用后者反查 scene 坐标，每次都会把视图向左上回移 1px：拖动平移时
+    // 每个鼠标事件丢 1px，纵向拖动还会让横向自己漂移。
+    // 用浮点半宽（而非 width()/2 的整数除法）反查，奇数尺寸下也不会留下
+    // 0.5px 偏差，与 mapToScene()/mapFromScene() 的定义严格互逆。
+    return mapToScene(QPointF(width() / 2.0, height() / 2.0));
 }
 
 // ============================================================================
@@ -1644,8 +1656,7 @@ void ImageViewerV2::saveViewportPos()
     if (itemRect.width() <= 0.0 || itemRect.height() <= 0.0)
         return;
 
-    const QPointF sceneCenter =
-        mapToScene(rect().center());
+    const QPointF sceneCenter = viewportCenterScene();
 
     savedViewportPos.setX(qBound(
         0.0,

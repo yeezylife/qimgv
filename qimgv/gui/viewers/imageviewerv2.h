@@ -255,8 +255,9 @@ private:
     static constexpr qreal WHEEL_SCROLL_MULTIPLIER = 2.0;
     static constexpr int ANIMATION_SPEED = 150;
     // 直绘分界：scale >= 1（1:1 与放大）由 Canvas Painter 直接采样源纹理，
-    // 不请求 CPU 缩放。必须保持 1.0：调大会让 1:1 也白算一次全图 resize，
-    // 调小则放弃 <1 时的平滑 CPU 缩放。
+    // 不请求 CPU 缩放。必须保持 1.0：调大会让 1:1 也多发一次请求（同尺寸
+    // 早退不 resize，但会重复上传一份全尺寸纹理），调小则放弃 <1 时的平滑
+    // CPU 缩放。
     static constexpr qreal DIRECT_DRAW_SCALE = 1.0;
     // 后台预解码尚未产出目标帧时的重试间隔
     static constexpr int FRAME_PENDING_RETRY_MS = 10;
@@ -339,7 +340,6 @@ private:
     QRectF viewportRectF() const;
     QPointF mapToScene(QPoint viewportPos) const;
     QPointF mapToScene(QPointF viewportPos) const;
-    QRectF mapToScene(QRect viewportRect) const;
     QPointF mapFromScene(QPointF scenePos) const;
     QRectF mapFromScene(QRectF sceneRect) const;
     void centerOn(QPointF scenePos);

@@ -905,6 +905,8 @@ void ImageViewerV2::showImage(QImage&& image)
 
 void ImageViewerV2::reset()
 {
+    // 关图/切图/切动画统一在此作废旧视图状态，挂起的去抖缩放也必须一起取消
+    scaleTimer->stop();
     stopPosAnimation();
     // 缩放帧缓存按"当前动画 + 目标尺寸"有效，动画一变即失效
     clearScaledFrameCache();
@@ -1124,15 +1126,16 @@ void ImageViewerV2::requestScaling()
     if (mSourceImage.isNull())
         return;
 
+    // 本次调用已经给出最终结论：先取消去抖中的旧请求，避免它稍后再回调一次。
+    // 后续真实变焦都会经 scheduleScaling() 重新计时，不会丢请求。
+    scaleTimer->stop();
+
     const qreal scale = static_cast<qreal>(mScale);
     if (scale == 1.0 || movie) {
         lastRequestedScale = -1.0f;
         invalidateScalingRequests();
         return;
     }
-
-    if (scaleTimer->isActive())
-        scaleTimer->stop();
 
     if (scale < FAST_SCALE_THRESHOLD) {
         // scaledSizeR() 是设备像素：结果 QImage 会按 dpr 显示，

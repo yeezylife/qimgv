@@ -1257,13 +1257,18 @@ void Core::scalingRequest(QSize size, quint64 viewerToken) {
         // ⭐ 只查缓存：异步加载在途时 resize/滚轮不能在这里同步解码整图
         std::shared_ptr<Image> forScale = model->cachedImage(state.currentFilePath);
         if(forScale) {
-            model->scaler->requestScaled(ScalerRequest(forScale, size, state.currentFilePath, viewerToken));
+            model->scaler->requestScaled(ScalerRequest(std::move(forScale), size, viewerToken));
         }
     }
 }
 
 void Core::onScalingFinished(const QImage& scaled, const ScalerRequest& req) {
-    if (state.hasActiveImage && samePath(req.pathRef(), state.currentFilePath)) {
+    // 路径以请求携带的 Image 为准：请求结构里不再冗余存一份 QString。
+    // 不拿 state.currentImg 比较：它在若干切换路径上不保证及时更新；
+    // 而缩放请求只可能由 scalingRequest() 从 state.currentFilePath 命中缓存发出，
+    // 因此 filePath() 与 currentFilePath 同源，是这里可靠的归属判据。
+    const std::shared_ptr<Image>& source = req.imageRef();
+    if (source && state.hasActiveImage && samePath(source->filePath(), state.currentFilePath)) {
         mw->onScalingFinished(scaled, req.viewerToken());
     }
 }

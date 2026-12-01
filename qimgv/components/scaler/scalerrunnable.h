@@ -10,10 +10,8 @@ class ScalerRunnable : public QObject, public QRunnable
 {
     Q_OBJECT
 public:
-    explicit ScalerRunnable(const ScalerRequest& request, std::atomic<quint64>* generation);
-
-    // 保持兼容
-    void setRequest(const ScalerRequest& request) { m_request = request; }
+    // 按值接收并 move：请求由任务独占，不再复制一次 shared_ptr
+    explicit ScalerRunnable(ScalerRequest request, std::atomic<quint64>* generation);
 
     void run() override;
 

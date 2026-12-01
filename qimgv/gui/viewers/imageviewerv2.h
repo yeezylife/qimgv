@@ -307,6 +307,9 @@ private:
     void handleMouseWheelScroll(QWheelEvent* event);
 
     void adjustViewport();
+    // 与视口中心严格一致的 scene 坐标：QRect::center() 在偶数尺寸下比真正的
+    // 中心少 1px，直接喂给 centerOn() 会让视图每个事件向左上回退 1px。
+    QPointF viewportCenterScene() const;
     QPointF snappedCenter(QPointF center) const;
     QPointF clampViewportCenter(QPointF center) const;
     void saveViewportPos();

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDir>
+#include <QFileInfo>
 #include <QString>
 
 // "同一路径"判定（跨平台单一定义）。
@@ -20,4 +21,20 @@ inline bool samePath(const QString &lhs, const QString &rhs)
 #else
     return QDir::cleanPath(lhs) == QDir::cleanPath(rhs);
 #endif
+}
+
+// 文件身份判定：先做零开销的词法比较，失败后再解析 canonicalFilePath。
+// 用于保存这种低频、必须确认“是否覆盖同一个文件”的路径（Windows 8.3 短名、
+// 大小写、符号链接都可能让同一个文件出现不同拼写）。不要用在缩略图/翻页
+// 热路径上：canonicalFilePath() 是文件系统调用。
+inline bool sameFile(const QString &lhs, const QString &rhs)
+{
+    if (samePath(lhs, rhs))
+        return true;
+
+    const QString canonicalLhs = QFileInfo(lhs).canonicalFilePath();
+    const QString canonicalRhs = QFileInfo(rhs).canonicalFilePath();
+    return !canonicalLhs.isEmpty()
+           && !canonicalRhs.isEmpty()
+           && samePath(canonicalLhs, canonicalRhs);
 }

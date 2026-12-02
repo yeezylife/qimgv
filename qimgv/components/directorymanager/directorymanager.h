@@ -130,8 +130,11 @@ public:
     bool forceInsertFileEntry(const QString &filePath, const FSEntry &entry);
     void removeFileEntry(const QString &filePath);
     void updateFileEntry(const QString &filePath);
-    // ⭐ 复用已 stat 的 QFileInfo，避免 exists()+构造两次 stat
-    void updateFileEntry(const QString &filePath, const QFileInfo &fi);
+    // ⭐ 复用已 stat 的 QFileInfo，避免 exists()+构造两次 stat。
+    // forceNotify=true 用于 REMOVED 但文件仍存在的原子替换：即使 mtime 精度
+    // 导致 refresh() 认为未变化，也要让上层失效缓存并重载。
+    void updateFileEntry(const QString &filePath, const QFileInfo &fi,
+                         bool forceNotify = false);
     void renameFileEntry(const FilePath &oldFilePath, const FileName &newFileName);
     bool insertDirEntry(const QString &dirPath);
     void removeDirEntry(const QString &dirPath);
@@ -155,6 +158,9 @@ private:
     // 增量排序辅助方法
     void sortFileEntryListsIncremental();
     void sortDirEntryListsIncremental();
+    // sortFolders 变化后 mDirsSorted=false，但 insert_sorted() 仍要求列表已排序。
+    // 小批量插入/重命名前调用；排序后同步重建目录索引。
+    void ensureDirEntriesSorted();
 
     // 哈希索引映射 - 性能优化核心 (O(n) → O(1))
     std::unordered_map<QString, int> mFileIndexMap;

@@ -1,5 +1,6 @@
 #include "imagestatic.h"
 #include "settings.h"
+#include "utils/pathutils.h"
 #include <QFile>
 #include <QFileInfo>
 #include <QSaveFile>
@@ -157,6 +158,10 @@ int ImageStatic::getSaveQuality(QStringView ext) noexcept {
 bool ImageStatic::save(QString destPath) {
     const QString ext = QFileInfo(destPath).suffix();
     const int quality = getSaveQuality(ext);
+    // mPath 保留加载时的大小写/8.3 拼写，destPath 可能来自目录枚举；
+    // 文件系统层面同一文件必须用 sameFile（canonical 兜底），而不是 QString
+    // 精确比较，否则 8.3 短名会让保存后的视图回退到未编辑像素。
+    const bool replacingSource = sameFile(destPath, mPath);
 
     // 获取要保存的图像
     const QImage *imgToSave = isEdited() ? imageEdited.get() : image.get();
@@ -179,7 +184,7 @@ bool ImageStatic::save(QString destPath) {
 
     // 保留原始图片的元数据（特别是 EXIF 中的文本字段）
     // 这修复了编辑后保存图片时中文标题变乱码的问题
-    if(destPath == mPath || isEdited()) {
+    if(replacingSource || isEdited()) {
         for(auto it = mTextMetadata.constBegin(); it != mTextMetadata.constEnd(); ++it) {
             writer.setText(it.key(), it.value());
         }
@@ -199,13 +204,13 @@ bool ImageStatic::save(QString destPath) {
     // 保存成功：只有覆盖原路径时，编辑缓冲区才成为新的源图。
     // 另存为不能动 mPath 对应的 Image（缓存里它仍代表原文件）；否则
     // 原路径缓存会变成“B 的像素 + A 的路径”，返回 A 时显示错误内容。
-    if(isEdited() && destPath == mPath) {
+    if(isEdited() && replacingSource) {
         image.swap(imageEdited);
         discardEditedImage();
     }
 
     // 刷新文档信息
-    if(destPath == mPath) {
+    if(replacingSource) {
         mDocInfo->refresh();
     }
 

@@ -781,6 +781,24 @@ qsizetype ImageAnimated::memoryBytes() const {
     // 交给统一预算时必须把它算进来。
     if(!mCtx)
         return 0;
+
     QMutexLocker locker(&mCtx->mutex);
-    return mCtx->cachedBytes;
+    qsizetype total = mCtx->cachedBytes;
+
+    // stopDecoding()/resetWindowLocked() 会清空帧窗口并把 cachedBytes 归零，
+    // 但 cachedFrame 仍持有当前显示帧。它若已不在窗口内，需要单独计入，
+    // 否则缓存预算会漏掉这一整帧像素。
+    const auto current = std::atomic_load_explicit(&cachedFrame, std::memory_order_acquire);
+    if(current) {
+        bool inWindow = false;
+        for(const auto &frame : mCtx->frames) {
+            if(frame.image == current) {
+                inWindow = true;
+                break;
+            }
+        }
+        if(!inWindow)
+            total += current->sizeInBytes();
+    }
+    return total;
 }

@@ -199,6 +199,9 @@ private slots:
     void requestSavePath();
     void saveCurrentFile();
     void saveCurrentFileAs(const QString& destPath);
+    // notifyView=false 用于另存为：只丢弃 A 的编辑副本并刷新缓存字节，
+    // 不触发 imageUpdated/视图 reset，等待 B 加载后自然替换。
+    void discardEditsInternal(const QString &filePath, bool notifyView);
     void runScript(const QString& scriptName);
     void setWallpaper();
     void removePermanent();

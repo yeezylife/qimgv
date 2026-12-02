@@ -28,9 +28,10 @@ int findModelFileIndex(const DirectoryModel &model, const QString &path,
     }
 
 #if defined(Q_OS_WIN)
-    // 小目录线性比较足够便宜，不值得为一次 fallback 再 stat；只有大目录才先
-    // 让文件系统给出真实大小写（一次 syscall），通常能直接命中哈希。
-    if(model.fileCount() > 64) {
+    // 小目录线性比较足够便宜，不值得为一次 fallback 再 stat；只有大目录或
+    // 8.3 短名（路径含 '~'，线性比较无法还原真实长名）才先让文件系统给出
+    // 真实路径（一次 syscall），通常能直接命中哈希。
+    if(model.fileCount() > 64 || path.contains(QLatin1Char('~'))) {
         const QString canonical = QFileInfo(path).canonicalFilePath();
         if(!canonical.isEmpty() && canonical != path) {
             const int canonicalIndex = model.indexOfFile(canonical);
@@ -378,7 +379,7 @@ void Core::onModelLoaded() {
             // filePath() 校验归属是必须的：loadPath() 打开新文件时不重置 currentImg，
             // 翻页在途时它仍属于上一张，绝不能回填到当前路径。
             if(state.currentImg &&
-               samePath(state.currentImg->filePath(), previousPath))
+               sameFile(state.currentImg->filePath(), previousPath))
                 model->rekey(previousPath, actualPath, state.currentImg);
             else
                 model->rekey(previousPath, actualPath);
@@ -1127,19 +1128,27 @@ bool Core::saveFile(const QString &filePath) {
 }
 
 bool Core::saveFile(const QString &filePath, const QString &newPath) {
-    const bool samePath = (filePath == newPath);
+    const bool sameTarget = sameFile(filePath, newPath);
     if(!model->saveFile(filePath, newPath))
         return false;
 
     mw->hideSaveOverlay();
 
-    discardEdits();
-    state.currentFilePath = newPath;
+    if(sameTarget) {
+        discardEdits();
+    } else {
+        // 另存为：A 已经不是当前文件，丢弃 A 的编辑副本时不要刷新视图，
+        // 否则会先回退到 A 的原始像素，再异步加载 B，产生可见闪烁。
+        discardEditsInternal(filePath, false);
+    }
+    // 同一文件的不同拼写（大小写/8.3）继续沿用模型里的路径，避免下一次
+    // indexOfFile()/缓存键精确查找 miss。
+    state.currentFilePath = sameTarget ? filePath : newPath;
 
     // 同路径保存：ImageStatic::save() 已把编辑缓冲区交换成源图，缓存里的对象
     // 和当前视图拿到的都是最终像素，不需要再 loadPath() 重解码/重上传一次。
     // 另存为才需要打开新路径（若目标在同目录且模型已插入，缓存未命中也会按需解码）。
-    if(!samePath) {
+    if(!sameTarget) {
         QTimer::singleShot(0, this, [this, newPath]() {
             loadPath(newPath);
         });
@@ -1166,10 +1175,13 @@ void Core::saveCurrentFileAs(const QString& destPath) {
 }
 
 void Core::discardEdits() {
-    if(model->isEmpty())
+    discardEditsInternal(selectedPath(), true);
+}
+
+void Core::discardEditsInternal(const QString &filePath, bool notifyView) {
+    if(model->isEmpty() || filePath.isEmpty())
         return;
 
-    const QString& filePath = selectedPath();
     std::shared_ptr<Image> img = model->getImage(filePath);
     if(img && img->type() == STATIC) {
         auto imgStatic = static_cast<ImageStatic *>(img.get());
@@ -1177,7 +1189,7 @@ void Core::discardEdits() {
         // 此时再 updateImage() 会触发 imageUpdated → guiSetImage() → 视图 reset
         // 和一次纹理重传；保存后这条路径尤其常见，必须跳过。
         if(imgStatic->discardEditedImage())
-            model->updateImage(filePath, img);
+            model->updateImage(filePath, img, notifyView);
     }
     state.isEdited = false;
     mw->hideSaveOverlay();
@@ -1287,7 +1299,10 @@ void Core::scalingRequest(QSize size, quint64 viewerToken) {
             auto sourceImage = forScale->getImage();
             if(sourceImage)
                 model->scaler->requestScaled(
-                    ScalerRequest(std::move(sourceImage), forScale->filePath(), size, viewerToken));
+                    // 用当前模型键而不是 Image::mPath：后者可能保留用户输入的
+                    // 8.3 短名/大小写，和 state.currentFilePath 精确比较会失配。
+                    ScalerRequest(std::move(sourceImage), state.currentFilePath,
+                                  size, viewerToken));
         }
     }
 }

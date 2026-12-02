@@ -59,17 +59,24 @@ std::optional<FSEntry> FSEntry::fromPath(const QString &filePath, const QString 
 }
 
 bool FSEntry::refresh(const QFileInfo &fi) noexcept {
-    // ⭐ 复用外部 QFileInfo，仅比较 modifyTime，变化时更新 size/mtime
+    // ⭐ 复用外部 QFileInfo：mtime 或 size 任一变化都算元数据变化。
+    // 原子替换在粗粒度时间戳文件系统上可能 mtime 不变但 size 变了。
     if(fi.isDir() != isDirectory)
         return false;
     if(isDirectory)
         return false;
     const auto newTime = toFileTime(fi.lastModified());
-    if(newTime == modifyTime)
-        return false;
-    modifyTime = newTime;
-    size = static_cast<std::uintmax_t>(fi.size());
-    return true;
+    const auto newSize = static_cast<std::uintmax_t>(fi.size());
+    bool changed = false;
+    if(newTime != modifyTime) {
+        modifyTime = newTime;
+        changed = true;
+    }
+    if(newSize != size) {
+        size = newSize;
+        changed = true;
+    }
+    return changed;
 }
 
 FSEntry::FSEntry(const QString &filePath) {

@@ -43,7 +43,10 @@ public:
     std::shared_ptr<Image> getImage(const QString &filePath);
     // 仅查缓存，绝不触发解码（GUI 线程 resize/滚轮等高频路径使用）
     std::shared_ptr<Image> cachedImage(const QString &filePath);
-    void updateImage(const QString &filePath, const std::shared_ptr<Image> &img);
+    // notifyView=false：只刷新缓存字节，不 emit imageUpdated（另存为丢弃源文件
+    // 编辑副本时避免先回退视图）。
+    void updateImage(const QString &filePath, const std::shared_ptr<Image> &img,
+                     bool notifyView = true);
     void setSortingMode(SortingMode mode);
     SortingMode sortingMode() const;
     // 目录扫描完成后把图片缓存的键从用户传入路径改为枚举路径（Core::onModelLoaded），

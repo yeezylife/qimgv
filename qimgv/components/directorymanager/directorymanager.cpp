@@ -374,6 +374,13 @@ void DirectoryManager::readSettings() {
     if(sortFolders != mSortFolders) {
         mSortFolders = sortFolders;
         mDirsSorted = false;
+        // 目录通常远少于文件，设置变化时立即重排，避免 next/prevDirectory
+        // 在旧顺序上工作；文件列表不受 sortFolders 影响。
+        if(dirEntryVec.size() > 1) {
+            sortDirEntryListsIncremental();
+            rebuildDirIndexMap();
+            emit sortingChanged();
+        }
     }
 }
 
@@ -862,6 +869,13 @@ void DirectoryManager::sortDirEntryListsIncremental() {
     mDirsSorted = true;
 }
 
+void DirectoryManager::ensureDirEntriesSorted() {
+    if(!mDirsSorted && dirEntryVec.size() > 1) {
+        sortDirEntryListsIncremental();
+        rebuildDirIndexMap();
+    }
+}
+
 void DirectoryManager::setSortingMode(SortingMode mode) {
     if(mode == mSortingMode)
         return;
@@ -949,14 +963,15 @@ void DirectoryManager::updateFileEntry(const QString &filePath) {
     updateFileEntry(filePath, fi);
 }
 
-void DirectoryManager::updateFileEntry(const QString &filePath, const QFileInfo &fi) {
+void DirectoryManager::updateFileEntry(const QString &filePath, const QFileInfo &fi,
+                                       bool forceNotify) {
     // ⭐ 调用方已持有 QFileInfo（exists/stat 已完成），此处复用，不再二次 stat
     if(!containsFile(filePath) || !fi.exists())
         return;
     int index = indexOfFile(filePath);
-    if(fileEntryVec.at(index).refresh(fi)) {
+    const bool changed = fileEntryVec.at(index).refresh(fi);
+    if(changed || forceNotify)
         emit fileModified(filePath);
-    }
 }
 
 bool DirectoryManager::renameFileEntryBatch(const QString &oldPath, const QString &newName,
@@ -1027,6 +1042,7 @@ bool DirectoryManager::renameFileEntryBatch(const QString &oldPath, const QStrin
 bool DirectoryManager::renameDirEntryBatch(const QString &oldPath, const QString &newName) {
     if(!containsDir(oldPath))
         return false;
+    ensureDirEntriesSorted();
     QFileInfo fi(oldPath);
     const QString newDirPath = fi.absolutePath() + "/" + newName;
     int oldIndex = indexOfDir(oldPath);
@@ -1089,6 +1105,7 @@ void DirectoryManager::renameFileEntry(const FilePath& oldFilePath, const FileNa
 bool DirectoryManager::insertDirEntry(const QString &dirPath) {
     if(containsDir(dirPath))
         return false;
+    ensureDirEntriesSorted();
     // 不再构造 directory_entry 做无谓 stat，文件名直接由路径解析
     QString dirName = FSEntry::extractFileName(dirPath);
     FSEntry newEntry;
@@ -1379,10 +1396,12 @@ void DirectoryManager::processPendingRenames(const QVector<QPair<QString, QStrin
         if(fi.isDir()) {
             insertDirEntry(newPath);
         } else if(fi.isFile()) {
-            if(containsFile(newPath))
-                updateFileEntry(newPath, fi);
-            else
+            if(containsFile(newPath)) {
+                // rename 覆盖已存在文件：目标路径的缓存像素可能已过期。
+                updateFileEntry(newPath, fi, true);
+            } else {
                 insertFileEntry(newPath);
+            }
         }
     }
 }
@@ -1459,9 +1478,12 @@ void DirectoryManager::processPendingRemovals(const QVector<QString> &removes) {
             }
             toRemove.append(QPair<QString, int>(p, indexOfFile(p)));
         }
+        // 明确收到 REMOVED 但文件仍存在：按原子替换处理。即使 FAT/exFAT
+        // 时间精度让 refresh() 返回 false，也必须通知上层内容可能已变化；
+        // DirectoryModel 会用自写状态判断是否需要真正重载。
         if(!kept.isEmpty())
             for(const auto &k : kept)
-                updateFileEntry(k.path, k.fi);
+                updateFileEntry(k.path, k.fi, true);
         if(!toRemove.isEmpty()) {
             // 从高到低 emit，保证视图连续删除时索引始终有效
             std::sort(toRemove.begin(), toRemove.end(),
@@ -1502,8 +1524,13 @@ void DirectoryManager::processPendingAdditions(const QVector<QString> &adds) {
             if(seen.contains(p)) continue;
             seen.insert(p);
             if(containsFile(p) || containsDir(p)) {
-                if(containsFile(p))
-                    updateFileEntry(p);
+                if(containsFile(p)) {
+                    // 已存在条目的 ADDED 事件通常是原子替换：即使 mtime 精度
+                    // 让 refresh() 认为未变化，也要让上层失效缓存。
+                    const QFileInfo fi(p);
+                    if(fi.exists())
+                        updateFileEntry(p, fi, true);
+                }
                 continue;
             }
             paths.append(p);

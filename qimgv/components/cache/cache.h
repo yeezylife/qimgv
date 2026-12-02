@@ -60,6 +60,9 @@ private:
 private:
     void moveToFront(ListIt it);
     void evictLRUItems();
+    // 动画帧窗口/编辑副本的大小会随运行变化，插入/淘汰前重新采样，避免
+    // 一直按初次插入时的值计算预算。
+    void refreshBytes();
     static size_t estimateBytes(const std::shared_ptr<Image> &img) noexcept;
 
 private:

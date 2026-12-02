@@ -144,10 +144,13 @@ public:
     inline bool ignoreWatcherEvents() const { return mIgnoreWatcherEvents; }
 
 private:
-    // 增量排序优化：记录上次排序的比较函数，避免不必要的重新排序
+    // 增量排序优化：文件/目录分开记录比较函数。目录的排序键还取决于
+    // sortFolders（关闭时固定按路径），不能和文件共用一个函数指针。
     CompareFunction mLastCompareFunction = nullptr;
+    CompareFunction mLastDirCompareFunction = nullptr;
     bool mFilesSorted = false;
     bool mDirsSorted = false;
+    bool mSortFolders = true;
 
     // 增量排序辅助方法
     void sortFileEntryListsIncremental();

@@ -1,7 +1,14 @@
 #include "directorymodel.h"
 #include "sourcecontainers/fsentry.h"
+#include <QDateTime>
 #include <QScopeGuard>
 #include <QTimer>
+
+namespace {
+// QSaveFile 提交后 watcher 事件的抑制窗口。窗口只用于覆盖“本次保存”的
+// 异步事件；事件到达时还会校验 size+mtime，状态不符按外部修改处理。
+constexpr int kSelfWriteSuppressMs = 2000;
+} // namespace
 
 DirectoryModel::DirectoryModel(QObject *parent)
     : QObject(parent) {
@@ -245,23 +252,29 @@ bool DirectoryModel::saveFile(const QString &filePath, const QString &destPath) 
     if(!img)
         return false;
 
-    // 同路径保存：先登记，watcher 的异步 modify/add 事件到达时消费一次。
-    // 只有同路径覆盖需要；另存为的新路径本来就要正常插入/加载。
+    // 同路径保存，或另存为覆盖了模型里已有文件：保存成功后登记目标文件状态。
+    // watcher 的异步事件只有在 size+mtime 仍与本次写入一致时才抑制；
+    // 外部修改会因状态不符而正常重载。
     const bool samePath = (filePath == destPath);
-    if(samePath)
-        mSelfWrittenPaths.insert(destPath);
+    const bool overwritesExisting = samePath || dirManager.containsFile(destPath);
 
     if(img->save(destPath)) {
-        if(samePath) {
-            // 极少数平台 watcher 可能不送事件：超时后清掉标记，避免吞掉后续
-            // 一次真正的“外部修改”。
-            QTimer::singleShot(2000, this, [this, destPath]() {
-                mSelfWrittenPaths.remove(destPath);
-            });
+        if(overwritesExisting) {
+            const QFileInfo fi(destPath);
+            if(fi.exists()) {
+                const quint64 token = ++mSelfWriteSerial;
+                mSelfWrittenPaths.insert(destPath,
+                    {fi.size(), fi.lastModified().toMSecsSinceEpoch(), token});
+                QTimer::singleShot(kSelfWriteSuppressMs, this, [this, destPath, token]() {
+                    auto it = mSelfWrittenPaths.find(destPath);
+                    if(it != mSelfWrittenPaths.end() && it->token == token)
+                        mSelfWrittenPaths.erase(it);
+                });
+            }
         }
-        // 保存写入的是缓存里同一个 Image 对象（ImageStatic::save 已把编辑缓冲区
-        // 交换成源图）。updateFileEntry() 会同步发出 fileModified；用一个作用域
-        // guard 标记“自写”，让 onFileModified() 只刷新元数据、不清缓存重解码。
+        // 保存写入的最终像素已知；updateFileEntry() 会同步发出 fileModified，
+        // 用作用域 guard 标记“自写”，让 onFileModified() 只刷新元数据、
+        // 不清缓存重解码（save-as 的目标缓存已在上面显式 remove）。
         const bool prevSelfWrite = mSelfWrite;
         mSelfWrite = true;
         auto selfWriteGuard = qScopeGuard([&]() {
@@ -269,12 +282,15 @@ bool DirectoryModel::saveFile(const QString &filePath, const QString &destPath) 
         });
 
         if(filePath == destPath) {
-            // replace
-            dirManager.updateFileEntry(destPath);
-            // 保存后原图/编辑副本合并成一份，刷新缓存字节计数（不重新解码）
+            // replace：先刷新缓存字节计数（原图+编辑副本已合并），再刷新模型元数据
             cache.insert(filePath, img);
+            dirManager.updateFileEntry(destPath);
         } else {
             // save to new path (save as)
+            // 目标路径可能已有另一份缓存像素（甚至来自已切换走的旧目录）：
+            // 必须在随后 loadPath() 之前失效，否则会显示覆盖前的图。
+            cache.remove(destPath);
+
             // only manage files in the same directory
             QFileInfo fiSrc(filePath);
             QFileInfo fiDest(destPath);
@@ -291,8 +307,6 @@ bool DirectoryModel::saveFile(const QString &filePath, const QString &destPath) 
         }
         return true;
     }
-    if(samePath)
-        mSelfWrittenPaths.remove(destPath);
     return false;
 }
 
@@ -301,9 +315,29 @@ void DirectoryModel::onSortingChanged() {
     emit sortingChanged(sortingMode());
 }
 
+bool DirectoryModel::isExpectedSelfWrite(const QString &path) {
+    auto it = mSelfWrittenPaths.find(path);
+    if(it == mSelfWrittenPaths.end())
+        return false;
+
+    // 只有磁盘状态仍等于本次保存结果时才抑制。若外部程序在抑制窗口内
+    // 又改了文件，size/mtime 会不匹配：删掉标记，按外部修改处理。
+    // 这里比较 size+mtime 而不是内容：避免每个 watcher 事件都读整文件；
+    // 极端情况下“同尺寸且时间戳被保留”的外部改写仍会被当成自写。
+    const QFileInfo fi(path);
+    if(fi.exists()
+       && fi.size() == it->size
+       && fi.lastModified().toMSecsSinceEpoch() == it->modifiedMs) {
+        return true;
+    }
+
+    mSelfWrittenPaths.erase(it);
+    return false;
+}
+
 void DirectoryModel::onFileAdded(const QString &filePath) {
     // 自己保存的异步 add 事件：条目已在模型里，不要按“新增文件”再通知一次。
-    if(mSelfWrittenPaths.remove(filePath)) {
+    if(isExpectedSelfWrite(filePath)) {
         emit fileModified(filePath);
         return;
     }
@@ -316,8 +350,8 @@ void DirectoryModel::onFileModified(const QString &filePath) {
         emit fileModified(filePath);
         return;
     }
-    // watcher 异步补发的自写事件：消费一次标记，跳过重解码。
-    if(mSelfWrittenPaths.remove(filePath)) {
+    // watcher 异步补发的自写事件：状态仍匹配才跳过重解码。
+    if(isExpectedSelfWrite(filePath)) {
         emit fileModified(filePath);
         return;
     }
@@ -330,12 +364,20 @@ void DirectoryModel::onFileModified(const QString &filePath) {
 }
 
 void DirectoryModel::onFileRemoved(const QString &filePath, int index) {
-    // QSaveFile 的原子替换在部分平台会先报 REMOVED：文件仍在磁盘时不能当成
-    // 真删除，否则 Core 会跳到下一张图。
-    if(mSelfWrittenPaths.remove(filePath) || QFileInfo::exists(filePath)) {
+    // QSaveFile 的原子替换在部分平台会先报 REMOVED：本次保存且磁盘状态
+    // 仍匹配时不能当成真删除，否则 Core 会跳到下一张图。
+    if(isExpectedSelfWrite(filePath)) {
         emit fileModified(filePath);
         return;
     }
+
+    // 外部原子替换也可能是 REMOVED 但文件仍在：只对已缓存路径做一次 stat，
+    // 避免批量删除时在 GUI 线程为每个未缓存文件调用 QFileInfo::exists()。
+    if(cache.contains(filePath) && QFileInfo::exists(filePath)) {
+        onFileModified(filePath);
+        return;
+    }
+
     unload(filePath);
     emit fileRemoved(filePath, index);
 }

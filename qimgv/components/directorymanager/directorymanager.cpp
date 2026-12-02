@@ -206,7 +206,7 @@ ScannedEntries scanDirectory(const QString &directoryPath, bool recursive,
                     return out;
                 }
                 const QString path = fsPathToQString(entry.path());
-                const QString name = fsPathToQString(entry.path().filename());
+                const QString name = FSEntry::extractFileName(path);
 
                 if (!entry.is_directory(ec) && !ec && hasSupportedSuffix(name, matcher)) {
                     if (auto newEntry = FSEntry::fromPath(path, name))
@@ -226,7 +226,7 @@ ScannedEntries scanDirectory(const QString &directoryPath, bool recursive,
                 return out;
             }
             const QString path = fsPathToQString(entry.path());
-            const QString name = fsPathToQString(entry.path().filename());
+            const QString name = FSEntry::extractFileName(path);
 
             // 非递归扫描每个条目只构造一次 QFileInfo：类型、size、mtime 共用
             // 同一次 stat，不再先 entry.is_directory() 再重复查询。
@@ -367,6 +367,14 @@ void DirectoryManager::stopFileWatcher() {
 void DirectoryManager::readSettings() {
     // 整体替换不可变快照：在飞扫描继续持有旧 matcher，无锁、无深拷贝
     mSuffixMatcher = std::make_shared<const SuffixMatcher>(settings->supportedFormats());
+
+    // sortFolders 决定目录的排序键（路径 or 当前 mode）。设置变化后旧目录
+    // 顺序不再可信，标记为未排序，下一次排序/增量插入会重新计算。
+    const bool sortFolders = settings->sortFolders();
+    if(sortFolders != mSortFolders) {
+        mSortFolders = sortFolders;
+        mDirsSorted = false;
+    }
 }
 
 // ==================== 索引映射维护方法 ====================
@@ -508,6 +516,7 @@ bool DirectoryManager::setDirectoryDirsOnly(const QString &dirPath) {
     mScanInProgress = false;
     // 实例会长期存活（与一次性临时对象不同），排序模式每次都从设置同步
     mSortingMode = sortMode;
+    mSortFolders = sortFolders;
     mDirsOnlyMtime = mtime;
     mDirsOnlySortingMode = sortMode;
     mDirsOnlySortFolders = sortFolders;
@@ -607,6 +616,7 @@ void DirectoryManager::clearEntryListData() {
     mFilesSorted = false;
     mDirsSorted = false;
     mLastCompareFunction = nullptr;
+    mLastDirCompareFunction = nullptr;
 }
 
 void DirectoryManager::clearEntryList() {
@@ -792,7 +802,9 @@ void DirectoryManager::applyScanResult(std::vector<FSEntry> files, std::vector<F
     // worker 已完成排序：同步排序状态，避免随后的增量插入/重排再做整表排序
     mFilesSorted = true;
     mDirsSorted = true;
+    mSortFolders = scannedSortFolders;
     mLastCompareFunction = compareFunction();
+    mLastDirCompareFunction = dirCompareFunction();
 
     // ⭐ 重放扫描期间缓冲的 watcher 事件。事件处理本身会 stat 校验磁盘状态，
     // 因此「扫描已包含的变化」会自然收敛为幂等操作。
@@ -812,8 +824,8 @@ void DirectoryManager::addDirEntriesOnly(std::vector<FSEntry> &entryVec, const Q
         if (!entry.is_directory(ec) || ec)
             continue;
         FSEntry newEntry;
-        newEntry.name = fsPathToQString(entry.path().filename());
         newEntry.path = fsPathToQString(entry.path());
+        newEntry.name = FSEntry::extractFileName(newEntry.path);
         newEntry.isDirectory = true;
         entryVec.emplace_back(std::move(newEntry));
     }
@@ -838,13 +850,15 @@ void DirectoryManager::sortFileEntryListsIncremental() {
 }
 
 void DirectoryManager::sortDirEntryListsIncremental() {
-    CompareFunction currentCompareFn = compareFunction();
-    if (mLastCompareFunction == currentCompareFn && mDirsSorted && dirEntryVec.size() > 1) {
+    // 目录比较器包含 sortFolders 的语义（关闭时固定 path 升序），
+    // 不能复用文件的 mLastCompareFunction。
+    CompareFunction currentCompareFn = dirCompareFunction();
+    if (mLastDirCompareFunction == currentCompareFn && mDirsSorted && dirEntryVec.size() > 1) {
         return;
     }
     // sortFolders 关闭时目录始终按路径升序（与旧实现一致）
-    sortEntries(dirEntryVec, mSortingMode, !settings->sortFolders(), collator);
-    mLastCompareFunction = currentCompareFn;
+    sortEntries(dirEntryVec, mSortingMode, !mSortFolders, collator);
+    mLastDirCompareFunction = currentCompareFn;
     mDirsSorted = true;
 }
 
@@ -853,15 +867,23 @@ void DirectoryManager::setSortingMode(SortingMode mode) {
         return;
 
     // 仅切换升降序且当前两条列表都已排好：reverse 比重新 collation 快一个量级。
-    // sortFolders 关闭时目录固定按路径升序，不随文件排序方向翻转。
+    // 目录数量通常远小于文件，且其比较器还受 sortFolders 影响，这里直接让
+    // 目录走一次增量排序，避免“按路径序 reverse 成名称降序”的错位。
     if(isReverseSortPair(mSortingMode, mode) && mFilesSorted && mDirsSorted) {
         mSortingMode = mode;
         std::reverse(fileEntryVec.begin(), fileEntryVec.end());
-        if(settings->sortFolders())
-            std::reverse(dirEntryVec.begin(), dirEntryVec.end());
         rebuildFileIndexMap();
-        rebuildDirIndexMap();
         mLastCompareFunction = compareFunction();
+
+        if(mSortFolders) {
+            mDirsSorted = false;
+            sortDirEntryListsIncremental();
+        } else {
+            // sortFolders 关闭：目录始终 path 升序，方向切换不改变顺序
+            mLastDirCompareFunction = dirCompareFunction();
+        }
+        rebuildDirIndexMap();
+
         if(fileEntryVec.size() > 1 || dirEntryVec.size() > 1)
             emit sortingChanged();
         return;

@@ -134,6 +134,10 @@ bool Cache::rekey(const QString &oldPath, const QString &newPath,
 bool Cache::insert(const QString &key, const std::shared_ptr<Image> &img) {
     if (!img || key.isEmpty()) return false;
 
+    // 先刷新已有条目的动态驻留字节（动画帧窗口/编辑副本可能已变化），
+    // 再估算新条目，最后按准确总量淘汰。
+    refreshBytes();
+
     // 估算只读已解码尺寸/完整驻留字节，不触发解码/IO
     const size_t bytes = estimateBytes(img);
 
@@ -181,6 +185,16 @@ void Cache::moveToFront(ListIt it) {
     lruList.splice(lruList.begin(), lruList, it);
 }
 
+void Cache::refreshBytes() {
+    // 条目数上限很小（默认 20），每次插入/淘汰全量重采样仍是廉价操作；
+    // 换来的是动画帧窗口增长后不会被永久低估。
+    mCurrentBytes = 0;
+    for(auto &node : lruList) {
+        node.bytes = estimateBytes(node.item);
+        mCurrentBytes += node.bytes;
+    }
+}
+
 void Cache::evictLRUItems() {
     // ⭐ 超大单图允许独占一项，避免大于上限的图片永远 miss 而反复解码；
     // mMaxCacheSize == 0 视为禁用，此时清空
@@ -190,6 +204,7 @@ void Cache::evictLRUItems() {
         mCurrentBytes = 0;
         return;
     }
+    refreshBytes();
     while (lruList.size() > 1 &&
            (items.size() > mMaxCacheSize || mCurrentBytes > mMaxBytes)) {
         auto lastIt = std::prev(lruList.end());

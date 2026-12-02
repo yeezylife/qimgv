@@ -28,15 +28,17 @@ int findModelFileIndex(const DirectoryModel &model, const QString &path,
     }
 
 #if defined(Q_OS_WIN)
-    // 先让文件系统给出真实大小写（一次 syscall），通常能直接命中哈希；
-    // 失败再退回 O(n) 线性比较。大目录下这比每次打开外部路径都扫全表便宜。
-    const QString canonical = QFileInfo(path).canonicalFilePath();
-    if(!canonical.isEmpty() && canonical != path) {
-        const int canonicalIndex = model.indexOfFile(canonical);
-        if(canonicalIndex >= 0) {
-            if (actualPath)
-                *actualPath = model.filePathAt(canonicalIndex);
-            return canonicalIndex;
+    // 小目录线性比较足够便宜，不值得为一次 fallback 再 stat；只有大目录才先
+    // 让文件系统给出真实大小写（一次 syscall），通常能直接命中哈希。
+    if(model.fileCount() > 64) {
+        const QString canonical = QFileInfo(path).canonicalFilePath();
+        if(!canonical.isEmpty() && canonical != path) {
+            const int canonicalIndex = model.indexOfFile(canonical);
+            if(canonicalIndex >= 0) {
+                if (actualPath)
+                    *actualPath = model.filePathAt(canonicalIndex);
+                return canonicalIndex;
+            }
         }
     }
 

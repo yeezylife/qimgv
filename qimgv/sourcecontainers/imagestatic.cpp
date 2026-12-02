@@ -196,8 +196,10 @@ bool ImageStatic::save(QString destPath) {
         return false;
     }
 
-    // 保存成功：编辑缓冲区成为新的源图
-    if(isEdited()) {
+    // 保存成功：只有覆盖原路径时，编辑缓冲区才成为新的源图。
+    // 另存为不能动 mPath 对应的 Image（缓存里它仍代表原文件）；否则
+    // 原路径缓存会变成“B 的像素 + A 的路径”，返回 A 时显示错误内容。
+    if(isEdited() && destPath == mPath) {
         image.swap(imageEdited);
         discardEditedImage();
     }

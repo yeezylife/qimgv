@@ -392,6 +392,8 @@ public:
             // 缩小播放：在解码线程顺手产出目标尺寸帧，GUI 线程不再逐帧做
             // SmoothTransformation。缩放同样必须在锁外完成，否则 frameAt()/
             // jumpToFrame() 会被一次 SmoothTransformation 阻塞。
+            // 预缩放帧也计入 cachedBytes：128MB 窗口里能缓存的帧数会减少，
+            // 这是用内存换 GUI 平滑度的取舍；Cache 淘汰前会重新采样该值。
             const int scaleW = ctx.scaleWidth.load(std::memory_order_relaxed);
             const int scaleH = ctx.scaleHeight.load(std::memory_order_relaxed);
             const QSize scaleTarget(scaleW, scaleH);

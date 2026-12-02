@@ -28,6 +28,7 @@ public:
     int height() const noexcept override;
     int width() const noexcept override;
     QSize size() const noexcept override;
+    qsizetype memoryBytes() const noexcept override;
 
     // 编辑相关
     bool setEditedImage(std::unique_ptr<const QImage> imageEditedNew);
@@ -44,7 +45,6 @@ private:
     void loadGeneric(int allocationLimitMB);
     void loadICO();
     const QImage &currentImage() const noexcept;
-    static QString generateHash(QStringView str) noexcept;
     static int getSaveQuality(QStringView ext) noexcept;
     
     std::shared_ptr<const QImage> image;

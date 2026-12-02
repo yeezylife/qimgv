@@ -17,22 +17,17 @@ void ScalerRunnable::run()
         return;
     }
 
-    const auto& imageContainer = m_request.imageRef();
-    if (!imageContainer)
-    {
-        emit finished(QImage(), std::move(m_request));
-        return;
-    }
-
-    auto imgPtr = imageContainer->getImage();
-    if (!imgPtr || imgPtr->isNull())
+    // GUI 线程已经在构造请求时取好 QImage 快照；worker 不再触碰 Image，
+    // 避免与编辑路径并发读写 ImageStatic 内部的 shared_ptr。
+    const auto& imagePtr = m_request.imageRef();
+    if (!imagePtr || imagePtr->isNull())
     {
         emit finished(QImage(), std::move(m_request));
         return;
     }
 
     // 2️⃣ 缩放（目标尺寸由视图按源图比例算好，必须精确铺满）
-    const QImage& sourceImage = *imgPtr;
+    const QImage& sourceImage = *imagePtr;
     const QSize& targetSize = m_request.sizeRef();
 
     QImage scaled = ImageLib::scaledExact(sourceImage, targetSize);

@@ -1,5 +1,6 @@
 #pragma once
 #include <QObject>
+#include <QSet>
 #include "cache/cache.h"
 #include "directorymanager/directorymanager.h"
 #include "scaler/scaler.h"
@@ -84,6 +85,13 @@ private:
     DirectoryManager dirManager;
     Loader loader;
     Cache cache;
+    // 自己发起保存时置位：DirectoryManager::updateFileEntry() 会同步 emit
+    // fileModified，但这个变更的最终像素已经在缓存对象里，不能按外部修改把
+    // 条目丢掉再同步重解码一遍。
+    bool mSelfWrite = false;
+    // QSaveFile 提交后 watcher 还会异步补一个 modify/add 事件；这些路径的缓存
+    // 已经是最终像素，消费一次事件跳过重解码。超时未消费则自动清理。
+    QSet<QString> mSelfWrittenPaths;
 
 private slots:
     void onImageReady(const std::shared_ptr<Image> &img, const QString &path);

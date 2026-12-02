@@ -20,6 +20,10 @@ struct ImageAnimated::DecodeContext {
         int index = 0;
         std::shared_ptr<const QImage> image;
         int delay = 10;   // 该帧的显示时长，随帧一起回收（元数据同样有界）
+        // 缩小播放的预缩放帧：由解码任务在后台产出，避免 GUI 线程逐帧缩放。
+        // scaledTarget 用于目标尺寸变化时失效（旧帧不再复用）。
+        std::shared_ptr<const QImage> scaledImage;
+        QSize scaledTarget;
     };
 
     QMutex mutex;
@@ -38,6 +42,9 @@ struct ImageAnimated::DecodeContext {
     std::atomic<int> playhead{0};       // 当前播放帧号
     std::atomic<int> requestedFrame{-1}; // 随机跳转请求（-1 = 无）
     std::atomic<int> reportedFrameCount{0}; // imageCount() 的扫描值，EOF 时用于修正
+    // viewer 请求的缩小目标（设备像素）；0 表示不预缩放
+    std::atomic<int> scaleWidth{0};
+    std::atomic<int> scaleHeight{0};
     // EOF 后修正的总帧数：-1 = 尚未修正，>0 = 已确认的真实帧数。
     // 0 不是有效修正值（读取失败/暂停/reader 暂不可用都不代表零帧动画）。
     std::atomic<int> correctedFrameCount{-1};
@@ -56,6 +63,23 @@ struct ImageAnimated::DecodeContext {
         out = frames[offset].image;
         if (delay)
             *delay = frames[offset].delay;
+        return true;
+    }
+
+    bool scaledFrameAtLocked(int index, const QSize &target,
+                             std::shared_ptr<const QImage> &out) const {
+        if (index < 0 || frames.empty())
+            return false;
+        const int first = frames.front().index;
+        if (index < first)
+            return false;
+        const std::size_t offset = static_cast<std::size_t>(index - first);
+        if (offset >= frames.size())
+            return false;
+        const CachedFrame &frame = frames[offset];
+        if (!frame.scaledImage || frame.scaledTarget != target)
+            return false;
+        out = frame.scaledImage;
         return true;
     }
 };
@@ -83,7 +107,10 @@ QThreadPool *frameDecodePool() {
 }
 
 qsizetype frameBytes(const ImageAnimated::DecodeContext::CachedFrame &frame) {
-    return frame.image ? frame.image->sizeInBytes() : 0;
+    qsizetype bytes = frame.image ? frame.image->sizeInBytes() : 0;
+    if(frame.scaledImage)
+        bytes += frame.scaledImage->sizeInBytes();
+    return bytes;
 }
 
 using FrameDeque = std::deque<ImageAnimated::DecodeContext::CachedFrame>;
@@ -362,6 +389,21 @@ public:
             QImage img = reader->read();
             const int delay = img.isNull() ? 0 : qMax(10, reader->nextImageDelay());
 
+            // 缩小播放：在解码线程顺手产出目标尺寸帧，GUI 线程不再逐帧做
+            // SmoothTransformation。缩放同样必须在锁外完成，否则 frameAt()/
+            // jumpToFrame() 会被一次 SmoothTransformation 阻塞。
+            const int scaleW = ctx.scaleWidth.load(std::memory_order_relaxed);
+            const int scaleH = ctx.scaleHeight.load(std::memory_order_relaxed);
+            const QSize scaleTarget(scaleW, scaleH);
+            std::shared_ptr<const QImage> scaledFrame;
+            if (!img.isNull() && scaleW > 0 && scaleH > 0
+                && (img.width() > scaleW || img.height() > scaleH)) {
+                QImage scaled = img.scaled(scaleTarget, Qt::KeepAspectRatio,
+                                           Qt::SmoothTransformation);
+                if (!scaled.isNull())
+                    scaledFrame = std::make_shared<const QImage>(std::move(scaled));
+            }
+
             QMutexLocker locker(&ctx.mutex);
             if (ctx.shutdown.load(std::memory_order_acquire)) {
                 // 读取期间到达的停止请求：丢弃这一帧并回收整个窗口。
@@ -401,8 +443,12 @@ public:
             // 发布它也不会错位；下一轮再消费 requestedFrame。停止请求已在上方拦截。
             const int index = ctx.nextIndex;
             auto frame = std::make_shared<const QImage>(std::move(img));
-            ctx.cachedBytes += frame->sizeInBytes();
-            ctx.frames.push_back({index, std::move(frame), delay});
+            qsizetype bytes = frame->sizeInBytes();
+            if (scaledFrame)
+                bytes += scaledFrame->sizeInBytes();
+            ctx.cachedBytes += bytes;
+            ctx.frames.push_back({index, std::move(frame), delay,
+                                  std::move(scaledFrame), scaleTarget});
             ctx.nextIndex = index + 1;
 
             trimLocked(ctx, ctx.playhead.load(std::memory_order_relaxed), doomed);
@@ -473,7 +519,7 @@ void ImageAnimated::loadMovie(int allocationLimitMB) {
     const int firstDelay = qMax(10, reader.nextImageDelay());
     {
         QMutexLocker locker(&ctx->mutex);
-        ctx->frames.push_back({0, firstFrame, firstDelay});
+        ctx->frames.push_back({0, firstFrame, firstDelay, {}, {}});
         ctx->currentDelay = firstDelay;
         ctx->nextIndex = 1;
         ctx->cachedBytes = firstFrame->sizeInBytes();
@@ -537,6 +583,23 @@ std::shared_ptr<const QImage> ImageAnimated::frameAt(int index) const {
     QMutexLocker locker(&mCtx->mutex);
     std::shared_ptr<const QImage> frame;
     mCtx->frameAtLocked(index, frame);
+    return frame;
+}
+
+void ImageAnimated::setScaleTarget(QSize target) {
+    if (!mCtx)
+        return;
+    mCtx->scaleWidth.store(target.width(), std::memory_order_relaxed);
+    mCtx->scaleHeight.store(target.height(), std::memory_order_relaxed);
+}
+
+std::shared_ptr<const QImage> ImageAnimated::scaledFrameAt(int index,
+                                                           const QSize &target) const {
+    if (!mCtx || index < 0 || target.isEmpty())
+        return nullptr;
+    QMutexLocker locker(&mCtx->mutex);
+    std::shared_ptr<const QImage> frame;
+    mCtx->scaledFrameAtLocked(index, target, frame);
     return frame;
 }
 
@@ -709,4 +772,13 @@ int ImageAnimated::width() const {
 
 QSize ImageAnimated::size() const {
     return mSize;
+}
+
+qsizetype ImageAnimated::memoryBytes() const {
+    // 帧窗口（最多 128MB / 64 帧）不在 Cache 的常规字节统计里，
+    // 交给统一预算时必须把它算进来。
+    if(!mCtx)
+        return 0;
+    QMutexLocker locker(&mCtx->mutex);
+    return mCtx->cachedBytes;
 }

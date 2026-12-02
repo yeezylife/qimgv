@@ -1,23 +1,27 @@
 #ifndef SCALERREQUEST_H
 #define SCALERREQUEST_H
 
+#include <QImage>
 #include <QSize>
+#include <QString>
 #include <QMetaType>
 #include <memory>
 #include <utility>
-#include "sourcecontainers/image.h"
 
 // 一次 CPU 缩放请求的全部身份信息。
-// 路径不单独存一份：Image 已持有唯一权威路径（Image::filePath()，返回常引用），
-// 请求里再放一个 QString 只会让每次按值传递多付一次原子引用计数。
+// ⭐ 不持有 Image：worker 只读一份在 GUI 线程取好的 QImage 快照。
+// 这样编辑/丢弃编辑交换 ImageStatic 内部 shared_ptr 时，缩放线程不会与 GUI
+// 线程并发读写同一个 shared_ptr（原实现的数据竞争）。
 class ScalerRequest {
 public:
     ScalerRequest() noexcept = default;
 
-    ScalerRequest(std::shared_ptr<Image> image,
+    ScalerRequest(std::shared_ptr<const QImage> image,
+                  QString path,
                   QSize size,
                   quint64 viewerToken = 0) noexcept
         : m_image(std::move(image))
+        , m_path(std::move(path))
         , m_size(size)
         , m_viewerToken(viewerToken)
     {}
@@ -33,28 +37,29 @@ public:
     void setGeneration(quint64 g) noexcept { m_generation = g; }
 
     // 🚀 高频路径：全部返回引用
-    [[nodiscard]] const std::shared_ptr<Image>& imageRef() const noexcept {
+    [[nodiscard]] const std::shared_ptr<const QImage>& imageRef() const noexcept {
         return m_image;
     }
+
+    [[nodiscard]] const QString& path() const noexcept { return m_path; }
 
     [[nodiscard]] const QSize& sizeRef() const noexcept {
         return m_size;
     }
 
-    // 视图侧请求令牌：原样带回，用于丢弃快速切图/连续变焦后的过期缩放结果
+    // 视图侧请求令牌：原样带回，用于丢弃快速切图/连续变焦后的过期结果
     [[nodiscard]] quint64 viewerToken() const noexcept { return m_viewerToken; }
 
 private:
-    std::shared_ptr<Image> m_image;
+    std::shared_ptr<const QImage> m_image;
+    QString m_path;
     QSize m_size;
     quint64 m_viewerToken = 0;
     quint64 m_generation = 0;
 };
 
-// 任务级结构（非每像素热路径）：上界断言防回归，非精确尺寸（ABI 相关）
-// 当前 x86-64 口径 16 + 8 + 8 + 8 = 40 字节；断言留 8 字节余量，
-// 新增成员前先评估必要性，别让它膨胀成多行缓存。
-static_assert(sizeof(ScalerRequest) <= 48, "ScalerRequest 体积膨胀：检查新增成员是否必要");
+// 任务级结构（非每像素热路径）：新增路径快照用于结果归属校验。
+static_assert(sizeof(ScalerRequest) <= 72, "ScalerRequest 体积膨胀：检查新增成员是否必要");
 
 // Qt 元类型（仍然安全）
 Q_DECLARE_METATYPE(ScalerRequest)

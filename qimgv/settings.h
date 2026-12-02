@@ -311,9 +311,11 @@ private:
     mutable bool mCachedUnlockMinZoom;
     mutable bool mUnlockMinZoomCacheValid;
 
-    // 缓存布尔设置值（加载热路径：videoPlayback 每个加载任务）
+    // 缓存布尔设置值（加载热路径：videoPlayback/jxlAnimation 每个加载任务）
     mutable bool mCachedVideoPlayback;
     mutable bool mVideoPlaybackCacheValid;
+    mutable bool mCachedJxlAnimation;
+    mutable bool mJxlAnimationCacheValid;
     
     // 缓存字符串列表
     mutable QStringList mCachedSavedPaths;

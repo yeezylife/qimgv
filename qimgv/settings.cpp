@@ -38,6 +38,7 @@ Settings::Settings(QObject *parent) : QObject(parent) {
     mUsePreloaderCacheValid = false;
     mUnlockMinZoomCacheValid = false;
     mVideoPlaybackCacheValid = false;
+    mJxlAnimationCacheValid = false;
     mSavedPathsCacheValid = false;
     mBookmarksCacheValid = false;
     mShortcutsCacheValid = false;
@@ -1153,11 +1154,18 @@ void Settings::setLastPrinter(const QString &name) {
 }
 //------------------------------------------------------------------------------
 bool Settings::jxlAnimation() {
-    return settingsConf->value("jxlAnimation", false).toBool();
+    // 加载热路径：每个 Loader 任务都会读一次，缓存后避免 QSettings 互斥锁。
+    if(mJxlAnimationCacheValid)
+        return mCachedJxlAnimation;
+
+    mCachedJxlAnimation = settingsConf->value("jxlAnimation", false).toBool();
+    mJxlAnimationCacheValid = true;
+    return mCachedJxlAnimation;
 }
 
 void Settings::setJxlAnimation(bool mode) {
     settingsConf->setValue("jxlAnimation", mode);
+    mJxlAnimationCacheValid = false;
 }
 //------------------------------------------------------------------------------
 bool Settings::autoResizeWindow() {

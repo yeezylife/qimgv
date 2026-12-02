@@ -139,11 +139,6 @@ void ImageStatic::loadICO() {
         mDocInfo->setCachedTextMetadata({}, image->size());
 }
 
-QString ImageStatic::generateHash(QStringView str) noexcept {
-    // 备份后缀只需唯一标识，qHash 足够，避免 MD5 开销
-    return QString::number(static_cast<qulonglong>(qHash(str)), 16);
-}
-
 int ImageStatic::getSaveQuality(QStringView ext) noexcept {
     // Qt 6: 使用 QStringView 避免字符串复制
     if (ext.compare(u"png", Qt::CaseInsensitive) == 0) {
@@ -160,47 +155,28 @@ int ImageStatic::getSaveQuality(QStringView ext) noexcept {
 }
 
 bool ImageStatic::save(QString destPath) {
-    // Qt 6: 使用 QSaveFile 实现原子写入，更安全
     const QString ext = QFileInfo(destPath).suffix();
     const int quality = getSaveQuality(ext);
-    
-    const bool originalExists = QFile::exists(destPath);
-    QString backupPath;
-    
-    // 备份原文件
-    if(originalExists) {
-        backupPath = destPath + "_" + generateHash(destPath);
-        QFile::remove(backupPath);
-        if(!QFile::copy(destPath, backupPath)) {
-            qWarning() << "ImageStatic::save() - Could not create backup:" << destPath;
-            return false;
-        }
-    }
-    
+
     // 获取要保存的图像
     const QImage *imgToSave = isEdited() ? imageEdited.get() : image.get();
     if(!imgToSave || imgToSave->isNull()) {
         qWarning() << "ImageStatic::save() - No valid image to save";
-        if(originalExists && !backupPath.isEmpty()) {
-            QFile::remove(backupPath);
-        }
         return false;
     }
-    
-    // Qt 6: 使用 QSaveFile 确保原子写入
+
+    // QSaveFile 先写临时文件、commit 时原子替换目标：
+    // 失败/取消时原文件保持不变，无需再手工复制一份 backup。
     QSaveFile saveFile(destPath);
     if(!saveFile.open(QIODevice::WriteOnly)) {
         qWarning() << "ImageStatic::save() - Cannot open file for writing:" << destPath;
-        if(originalExists && !backupPath.isEmpty()) {
-            QFile::remove(backupPath);
-        }
         return false;
     }
-    
+
     // 以 UTF-8 编码解析格式，而不是 Latin1，以兼容 Windows 上的中文路径和元数据
     QImageWriter writer(&saveFile, ext.toUtf8());
     writer.setQuality(quality);
-    
+
     // 保留原始图片的元数据（特别是 EXIF 中的文本字段）
     // 这修复了编辑后保存图片时中文标题变乱码的问题
     if(destPath == mPath || isEdited()) {
@@ -208,47 +184,30 @@ bool ImageStatic::save(QString destPath) {
             writer.setText(it.key(), it.value());
         }
     }
-    
-    const bool success = writer.write(*imgToSave);
-    
-    if(success) {
-        // 提交写入
-        if(!saveFile.commit()) {
-            qWarning() << "ImageStatic::save() - Failed to commit file:" << destPath;
-            if(originalExists && !backupPath.isEmpty()) {
-                QFile::remove(backupPath);
-            }
-            return false;
-        }
-        
-        // 保存成功，删除备份
-        if(originalExists && !backupPath.isEmpty()) {
-            QFile::remove(backupPath);
-        }
-        
-        // 交换编辑图像
-        if(isEdited()) {
-            image.swap(imageEdited);
-            discardEditedImage();
-        }
-        
-        // 刷新文档信息
-        if(destPath == mPath) {
-            mDocInfo->refresh();
-        }
-        
-        return true;
+
+    if(!writer.write(*imgToSave)) {
+        saveFile.cancelWriting();
+        qWarning() << "ImageStatic::save() - Write failed:" << writer.errorString();
+        return false;
     }
-    // 保存失败，回滚
-    saveFile.cancelWriting();
-    qWarning() << "ImageStatic::save() - Write failed:" << writer.errorString();
-    
-    if(originalExists && !backupPath.isEmpty()) {
-        QFile::remove(destPath);
-        QFile::copy(backupPath, destPath);
-        QFile::remove(backupPath);
+
+    if(!saveFile.commit()) {
+        qWarning() << "ImageStatic::save() - Failed to commit file:" << destPath;
+        return false;
     }
-    return false;
+
+    // 保存成功：编辑缓冲区成为新的源图
+    if(isEdited()) {
+        image.swap(imageEdited);
+        discardEditedImage();
+    }
+
+    // 刷新文档信息
+    if(destPath == mPath) {
+        mDocInfo->refresh();
+    }
+
+    return true;
 }
 
 bool ImageStatic::save() {
@@ -287,6 +246,17 @@ int ImageStatic::width() const noexcept {
 QSize ImageStatic::size() const noexcept {
     const QImage &img = currentImage();
     return img.isNull() ? QSize() : img.size();
+}
+
+qsizetype ImageStatic::memoryBytes() const noexcept {
+    // 原图和编辑副本都可能同时驻留（保存前需要保留原图以支持“丢弃编辑”），
+    // 必须两者都计入缓存预算，否则编辑一张大图会出现预算之外的翻倍占用。
+    qsizetype total = 0;
+    if(image)
+        total += image->sizeInBytes();
+    if(imageEdited)
+        total += imageEdited->sizeInBytes();
+    return total;
 }
 
 bool ImageStatic::setEditedImage(std::unique_ptr<const QImage> imageEditedNew) {

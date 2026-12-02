@@ -19,6 +19,7 @@ public:
     int height() const override;
     int width() const override;
     QSize size() const override;
+    qsizetype memoryBytes() const override;
 
     int frameCount() const;
     int currentFrameNumber() const;
@@ -26,6 +27,11 @@ public:
     bool isValid() const;
     bool jumpToFrame(int frameNumber);
     bool jumpToNextFrame();
+    // 缩小播放时由 viewer 设置目标尺寸：后台解码任务在解出帧后顺手缩放，
+    // GUI 线程不再对每一帧做 SmoothTransformation。
+    void setScaleTarget(QSize target);
+    // 已由解码任务按 target 预缩放的帧；未命中返回 nullptr（调用方可回退到 GUI 缩放）。
+    std::shared_ptr<const QImage> scaledFrameAt(int index, const QSize& target) const;
 
     // 帧缓存（有界环形窗口）+ reader 的共享状态（定义在 .cpp）：
     // 后台解码任务与 GUI 线程共享。公开仅为让 .cpp 里的解码任务能命名该类型，外部不应使用

@@ -255,6 +255,7 @@ void ImageViewerV2::initializeResources(QCanvasPainter* painter)
     mPendingTextureReleases.clear();
     mTextureValid = false;
     mSourceTextureValid = false;
+    mSourceTextureUploadSize = {};
     mTextureKey = -1;
     mSourceTextureKey = -1;
     mTextureGeneration = 0;
@@ -273,6 +274,7 @@ void ImageViewerV2::graphicsResourcesInvalidated()
     mPendingTextureReleases.clear();
     mTextureValid = false;
     mSourceTextureValid = false;
+    mSourceTextureUploadSize = {};
     mTextureKey = -1;
     mSourceTextureKey = -1;
     mTextureGeneration = 0;
@@ -380,14 +382,18 @@ void ImageViewerV2::ensureSourceTexture(QCanvasPainter* painter)
     if (mSourceImage.isNull())
         return;
 
+    // 适配窗口/缩小时只上传视口大小的预览纹理；放大到 1:1 后
+    // sourceTextureUploadTarget() 变为空，这里会自动重传全尺寸源纹理。
+    const QSize uploadTarget = sourceTextureUploadTarget();
     const qint64 key = mSourceImage.cacheKey();
     if (mSourceTextureValid
         && key == mSourceTextureKey
-        && mSourceTextureGeneration == mImageGeneration) {
+        && mSourceTextureGeneration == mImageGeneration
+        && mSourceTextureUploadSize == uploadTarget) {
         return;
     }
 
-    const QImage upload = prepareTextureImage(mSourceImage);
+    const QImage upload = prepareTextureImage(mSourceImage, uploadTarget);
     if (upload.isNull()) {
         invalidateSourceTexture();
         return;
@@ -406,6 +412,7 @@ void ImageViewerV2::ensureSourceTexture(QCanvasPainter* painter)
     mSourceTexture = std::move(newTexture);
     mSourceTextureKey = key;
     mSourceTextureGeneration = mImageGeneration;
+    mSourceTextureUploadSize = uploadTarget;
     mSourceTextureValid = true;
 }
 
@@ -427,6 +434,7 @@ void ImageViewerV2::invalidateSourceTexture()
     }
     mSourceTextureValid = false;
     mSourceTextureKey = -1;
+    mSourceTextureUploadSize = {};
 }
 
 void ImageViewerV2::queueTextureRelease(const QCanvasImage& texture)
@@ -447,7 +455,28 @@ void ImageViewerV2::releasePendingTextures(QCanvasPainter* painter)
     mPendingTextureReleases.clear();
 }
 
-QImage ImageViewerV2::prepareTextureImage(const QImage& image) const
+QSize ImageViewerV2::sourceTextureUploadTarget() const
+{
+    // 只有缩小显示且源图比视口大时才需要预览纹理。留 25% 余量，
+    // 避免窗口轻微变化就触发一次重新上传。
+    if (mScale >= 1.0f || mSourceImage.isNull())
+        return {};
+
+    const qreal maxWidth = static_cast<qreal>(width()) * static_cast<qreal>(dpr) * 1.25;
+    const qreal maxHeight = static_cast<qreal>(height()) * static_cast<qreal>(dpr) * 1.25;
+    if (maxWidth <= 0.0 || maxHeight <= 0.0)
+        return {};
+
+    if (static_cast<qreal>(mSourceImage.width()) <= maxWidth
+        && static_cast<qreal>(mSourceImage.height()) <= maxHeight) {
+        return {};
+    }
+
+    return QSize(static_cast<int>(std::ceil(maxWidth)),
+                 static_cast<int>(std::ceil(maxHeight)));
+}
+
+QImage ImageViewerV2::prepareTextureImage(const QImage& image, const QSize& maxSize) const
 {
     if (image.isNull())
         return QImage();
@@ -455,6 +484,13 @@ QImage ImageViewerV2::prepareTextureImage(const QImage& image) const
     const qreal pixelWidth = image.width();
     const qreal pixelHeight = image.height();
     qreal factor = 1.0;
+
+    // 预览上传：把纹理限制在视口像素范围内（scale < 1 的适配显示）。
+    // 几何仍按源图逻辑尺寸计算，GPU 只是从小纹理采样。
+    if (maxSize.isValid() && maxSize.width() > 0 && maxSize.height() > 0) {
+        factor = qMin(factor, qMin(static_cast<qreal>(maxSize.width()) / pixelWidth,
+                                   static_cast<qreal>(maxSize.height()) / pixelHeight));
+    }
 
     // Conservative limits that are valid on desktop GPUs. If a source exceeds
     // either the maximum texture dimension or the per-texture VRAM budget, it is
@@ -649,7 +685,17 @@ void ImageViewerV2::onAnimationTimer()
         return;
     }
 
-    // 缩小播放时直接走已缩放帧流水线，避免每帧全尺寸上传+绘制缩放
+    // 缩小播放时直接走已缩放帧流水线，避免每帧全尺寸上传+绘制缩放。
+    // 先把目标尺寸交给解码任务：后续帧在后台解出时就顺手缩放，GUI 线程
+    // 不再对每一帧做 SmoothTransformation。
+    if (mScale < 1.0f) {
+        const QSize target = scaledSizeR();
+        if (target.isValid() && !target.isEmpty())
+            movie->setScaleTarget(target);
+    } else {
+        movie->setScaleTarget(QSize());
+    }
+
     if (mScale < 1.0f) {
         // scaledSizeR() 已是设备像素（= 屏上实际占用的像素），再乘 dpr 会多出 dpr² 倍像素
         const QSize target = scaledSizeR();
@@ -719,6 +765,13 @@ QImage ImageViewerV2::scaledFrameFor(int frameNumber, const QImage &frame, const
         mScaledFrameOrder.removeOne(frameNumber);
         mScaledFrameOrder.append(frameNumber);
         return it.value();
+    }
+
+    // 解码任务已按当前目标尺寸预缩放的帧：直接复用，GUI 线程不缩放。
+    // 目标尺寸变化后 scaledTarget 不匹配，自动回退到下面的 GUI 缩放。
+    if (movie) {
+        if (auto preScaled = movie->scaledFrameAt(frameNumber, target))
+            return *preScaled;
     }
 
     // 缓存按约 32MB 估算上限：目标尺寸越大能缓存的帧越少（4K 全屏只缓 1 帧，
@@ -866,6 +919,15 @@ void ImageViewerV2::showAnimation(const std::shared_ptr<ImageAnimated>& animatio
     updateMinScale();
 
     applyInitialFit();
+
+    // 初始适配后即可告诉解码任务目标尺寸（缩小播放的帧在后台预缩放）
+    if (mScale < 1.0f) {
+        const QSize target = scaledSizeR();
+        if (target.isValid() && !target.isEmpty())
+            movie->setScaleTarget(target);
+    } else {
+        movie->setScaleTarget(QSize());
+    }
 
     if (movie->currentFrameNumber() == 0) {
         startAnimation();

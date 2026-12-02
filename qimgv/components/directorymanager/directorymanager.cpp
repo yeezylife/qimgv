@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <exception>
 #include <iterator>
+#include <string>
 #include <utility>
 
 namespace fs = std::filesystem;
@@ -137,11 +138,39 @@ void sortEntries(std::vector<FSEntry> &entries, SortingMode mode, bool byPath, Q
     });
 }
 
+// 升序/降序成对出现时，顺序正好是当前列表的逆序：直接 reverse O(n) 即可，
+// 不需要重新生成 QCollatorSortKey 再 O(n log n) 排序。
+bool isReverseSortPair(SortingMode from, SortingMode to) {
+    return (from == SORT_NAME && to == SORT_NAME_DESC)
+        || (from == SORT_NAME_DESC && to == SORT_NAME)
+        || (from == SORT_SIZE && to == SORT_SIZE_DESC)
+        || (from == SORT_SIZE_DESC && to == SORT_SIZE)
+        || (from == SORT_TIME && to == SORT_TIME_DESC)
+        || (from == SORT_TIME_DESC && to == SORT_TIME);
+}
+
 // 与目录扫描的原内联判断一致：取 basename 最后一个点之后的部分
 bool hasSupportedSuffix(const QString &name, const SuffixMatcher &matcher) {
     const qsizetype dot = name.lastIndexOf(u'.');
     return dot > 0 && dot < name.size() - 1
            && matcher.matches(QStringView(name).mid(dot + 1));
+}
+
+// std::filesystem::path -> QString 的单次转换。
+// 原实现走 generic_wstring() + QString::fromStdWString：Windows 上先分配一份
+// wstring，再拷贝进 QString，每个条目两次堆分配。这里直接读 native() 并只在
+// Windows 上做一次分隔符归一化。
+QString fsPathToQString(const fs::path &path) {
+#ifdef _WIN32
+    const std::wstring &native = path.native();
+    QString result = QString::fromWCharArray(native.data(),
+                                             static_cast<qsizetype>(native.size()));
+    result.replace(QLatin1Char('\\'), QLatin1Char('/'));
+    return result;
+#else
+    const std::string &native = path.native();
+    return QString::fromLocal8Bit(native.data(), static_cast<qsizetype>(native.size()));
+#endif
 }
 
 // 在 worker 线程枚举目录（纯函数：不触碰 DirectoryManager 成员，设置已快照）。
@@ -176,9 +205,8 @@ ScannedEntries scanDirectory(const QString &directoryPath, bool recursive,
                     out.cancelled = true;
                     return out;
                 }
-                // generic_wstring(): Windows 上统一正斜杠分隔，与 Qt 路径约定一致
-                QString path = QString::fromStdWString(entry.path().generic_wstring());
-                QString name = FSEntry::extractFileName(path);
+                const QString path = fsPathToQString(entry.path());
+                const QString name = fsPathToQString(entry.path().filename());
 
                 if (!entry.is_directory(ec) && !ec && hasSupportedSuffix(name, matcher)) {
                     if (auto newEntry = FSEntry::fromPath(path, name))
@@ -197,19 +225,17 @@ ScannedEntries scanDirectory(const QString &directoryPath, bool recursive,
                 out.cancelled = true;
                 return out;
             }
-            QString path = QString::fromStdWString(entry.path().generic_wstring());
-            QString name = FSEntry::extractFileName(path);
+            const QString path = fsPathToQString(entry.path());
+            const QString name = fsPathToQString(entry.path().filename());
 
-            if (entry.is_directory(ec) && !ec) {
-                FSEntry newEntry;
-                newEntry.name = std::move(name);
-                newEntry.path = std::move(path);
-                newEntry.isDirectory = true;
-                out.dirs.emplace_back(std::move(newEntry));
-            } else if (!ec && hasSupportedSuffix(name, matcher)) {
-                // ⭐ QFileInfo 单次 stat 取齐 size/mtime
-                if (auto newEntry = FSEntry::fromPath(path, name))
+            // 非递归扫描每个条目只构造一次 QFileInfo：类型、size、mtime 共用
+            // 同一次 stat，不再先 entry.is_directory() 再重复查询。
+            if (auto newEntry = FSEntry::fromPath(path, name)) {
+                if (newEntry->isDirectory) {
+                    out.dirs.emplace_back(std::move(*newEntry));
+                } else if (hasSupportedSuffix(name, matcher)) {
                     out.files.emplace_back(std::move(*newEntry));
+                }
             }
         }
         return out;
@@ -785,11 +811,9 @@ void DirectoryManager::addDirEntriesOnly(std::vector<FSEntry> &entryVec, const Q
     for (const auto& entry : it) {
         if (!entry.is_directory(ec) || ec)
             continue;
-        // generic_wstring(): Windows 上统一正斜杠分隔，与 Qt 全局路径约定一致
-        QString path = QString::fromStdWString(entry.path().generic_wstring());
         FSEntry newEntry;
-        newEntry.name = FSEntry::extractFileName(path);
-        newEntry.path = std::move(path);
+        newEntry.name = fsPathToQString(entry.path().filename());
+        newEntry.path = fsPathToQString(entry.path());
         newEntry.isDirectory = true;
         entryVec.emplace_back(std::move(newEntry));
     }
@@ -825,12 +849,28 @@ void DirectoryManager::sortDirEntryListsIncremental() {
 }
 
 void DirectoryManager::setSortingMode(SortingMode mode) {
-    if(mode != mSortingMode) {
+    if(mode == mSortingMode)
+        return;
+
+    // 仅切换升降序且当前两条列表都已排好：reverse 比重新 collation 快一个量级。
+    // sortFolders 关闭时目录固定按路径升序，不随文件排序方向翻转。
+    if(isReverseSortPair(mSortingMode, mode) && mFilesSorted && mDirsSorted) {
         mSortingMode = mode;
-        if(fileEntryVec.size() > 1 || dirEntryVec.size() > 1) {
-            sortEntryLists();
+        std::reverse(fileEntryVec.begin(), fileEntryVec.end());
+        if(settings->sortFolders())
+            std::reverse(dirEntryVec.begin(), dirEntryVec.end());
+        rebuildFileIndexMap();
+        rebuildDirIndexMap();
+        mLastCompareFunction = compareFunction();
+        if(fileEntryVec.size() > 1 || dirEntryVec.size() > 1)
             emit sortingChanged();
-        }
+        return;
+    }
+
+    mSortingMode = mode;
+    if(fileEntryVec.size() > 1 || dirEntryVec.size() > 1) {
+        sortEntryLists();
+        emit sortingChanged();
     }
 }
 

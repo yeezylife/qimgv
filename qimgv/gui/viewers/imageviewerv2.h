@@ -181,6 +181,9 @@ private:
     QCanvasImage mSourceTexture;
     qint64 mSourceTextureKey = -1;
     quint64 mSourceTextureGeneration = 0;
+    // 源图纹理的上传目标（空 = 不额外降采样）。scale < 1 时按视口像素
+    // 上传预览纹理，避免大图在“适配窗口”阶段就上传整张全尺寸纹理。
+    QSize mSourceTextureUploadSize;
     bool mSourceTextureValid = false;
     QCanvasImage mImageTexture;
     QCanvasImage mCheckerTexture;
@@ -354,7 +357,9 @@ private:
     void ensureSourceTexture(QCanvasPainter* painter);
     void releasePendingTextures(QCanvasPainter* painter);
     void paintCheckerboard(QCanvasPainter* painter, const QRectF& area);
-    QImage prepareTextureImage(const QImage& image) const;
+    QSize sourceTextureUploadTarget() const;
+    QImage prepareTextureImage(const QImage& image,
+                               const QSize& maxSize = QSize()) const;
     static bool imageHasTransparency(const QImage& image);
     bool sourceImageHasTransparency();
     void updateBackgroundColor();

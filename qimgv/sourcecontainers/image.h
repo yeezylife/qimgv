@@ -56,6 +56,9 @@ public:
     virtual QSize size() const = 0;
     virtual bool save() = 0;
     virtual bool save(QString destPath) = 0;
+    // 实际驻留内存估算，供 Cache/内存预算统一统计。
+    // 默认 0 表示未知，由调用方回退到文件大小。
+    virtual qsizetype memoryBytes() const { return 0; }
 
 protected:
     // 成员变量

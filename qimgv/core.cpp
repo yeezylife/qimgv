@@ -4,6 +4,7 @@
 #include <QMimeData>
 #include <QCryptographicHash>
 #include <QDir>
+#include <QFileInfo>
 #include <vector>
 
 #ifdef __WIN32
@@ -27,6 +28,18 @@ int findModelFileIndex(const DirectoryModel &model, const QString &path,
     }
 
 #if defined(Q_OS_WIN)
+    // 先让文件系统给出真实大小写（一次 syscall），通常能直接命中哈希；
+    // 失败再退回 O(n) 线性比较。大目录下这比每次打开外部路径都扫全表便宜。
+    const QString canonical = QFileInfo(path).canonicalFilePath();
+    if(!canonical.isEmpty() && canonical != path) {
+        const int canonicalIndex = model.indexOfFile(canonical);
+        if(canonicalIndex >= 0) {
+            if (actualPath)
+                *actualPath = model.filePathAt(canonicalIndex);
+            return canonicalIndex;
+        }
+    }
+
     const QString target = QDir::cleanPath(path);
     const int count = model.fileCount();
     for (int i = 0; i < count; ++i) {
@@ -1112,6 +1125,7 @@ bool Core::saveFile(const QString &filePath) {
 }
 
 bool Core::saveFile(const QString &filePath, const QString &newPath) {
+    const bool samePath = (filePath == newPath);
     if(!model->saveFile(filePath, newPath))
         return false;
 
@@ -1120,9 +1134,16 @@ bool Core::saveFile(const QString &filePath, const QString &newPath) {
     discardEdits();
     state.currentFilePath = newPath;
 
-    QTimer::singleShot(0, this, [this, newPath]() {
-        loadPath(newPath);
-    });
+    // 同路径保存：ImageStatic::save() 已把编辑缓冲区交换成源图，缓存里的对象
+    // 和当前视图拿到的都是最终像素，不需要再 loadPath() 重解码/重上传一次。
+    // 另存为才需要打开新路径（若目标在同目录且模型已插入，缓存未命中也会按需解码）。
+    if(!samePath) {
+        QTimer::singleShot(0, this, [this, newPath]() {
+            loadPath(newPath);
+        });
+    } else {
+        updateInfoString();
+    }
 
     return true;
 }
@@ -1150,8 +1171,11 @@ void Core::discardEdits() {
     std::shared_ptr<Image> img = model->getImage(filePath);
     if(img && img->type() == STATIC) {
         auto imgStatic = static_cast<ImageStatic *>(img.get());
-        imgStatic->discardEditedImage();
-        model->updateImage(filePath, img);
+        // discardEditedImage() 返回 false 表示本来就没有编辑副本。
+        // 此时再 updateImage() 会触发 imageUpdated → guiSetImage() → 视图 reset
+        // 和一次纹理重传；保存后这条路径尤其常见，必须跳过。
+        if(imgStatic->discardEditedImage())
+            model->updateImage(filePath, img);
     }
     state.isEdited = false;
     mw->hideSaveOverlay();
@@ -1254,21 +1278,23 @@ void Core::print() {
 
 void Core::scalingRequest(QSize size, quint64 viewerToken) {
     if(mw->isVisible() && state.hasActiveImage) {
-        // ⭐ 只查缓存：异步加载在途时 resize/滚轮不能在这里同步解码整图
+        // ⭐ 只查缓存：异步加载在途时 resize/滚轮不能在这里同步解码整图。
+        // 在 GUI 线程取 QImage 快照交给 worker，worker 不再读 Image。
         std::shared_ptr<Image> forScale = model->cachedImage(state.currentFilePath);
         if(forScale) {
-            model->scaler->requestScaled(ScalerRequest(std::move(forScale), size, viewerToken));
+            auto sourceImage = forScale->getImage();
+            if(sourceImage)
+                model->scaler->requestScaled(
+                    ScalerRequest(std::move(sourceImage), forScale->filePath(), size, viewerToken));
         }
     }
 }
 
 void Core::onScalingFinished(const QImage& scaled, const ScalerRequest& req) {
-    // 路径以请求携带的 Image 为准：请求结构里不再冗余存一份 QString。
-    // 不拿 state.currentImg 比较：它在若干切换路径上不保证及时更新；
-    // 而缩放请求只可能由 scalingRequest() 从 state.currentFilePath 命中缓存发出，
-    // 因此 filePath() 与 currentFilePath 同源，是这里可靠的归属判据。
-    const std::shared_ptr<Image>& source = req.imageRef();
-    if (source && state.hasActiveImage && samePath(source->filePath(), state.currentFilePath)) {
+    // 路径在请求构造时已快照；不拿 state.currentImg 比较（若干切换路径上它
+    // 不保证及时更新）。缩放请求只可能从 state.currentFilePath 命中缓存发出，
+    // 因此请求路径就是这里可靠的归属判据。
+    if (state.hasActiveImage && samePath(req.path(), state.currentFilePath)) {
         mw->onScalingFinished(scaled, req.viewerToken());
     }
 }
@@ -1526,9 +1552,8 @@ void Core::nextImageSlideshow() {
 
 void Core::startSlideshowTimer() {
     // ⭐ 异步加载中不要兜底同步解码：图片就绪后 onModelItemReady 会再次调用
-    if(!model->isLoaded(state.currentFilePath))
-        return;
-    auto img = model->getImage(state.currentFilePath);
+    // 只查缓存：异步加载在途时不要在这里同步解码整图
+    auto img = model->cachedImage(state.currentFilePath);
     if(!img)
         return;
     if(img->type() == STATIC) {
@@ -1668,9 +1693,9 @@ void Core::updateInfoString() {
     int index = model->indexOfFile(curPath);
     const auto& entry = model->fileEntryAt(index);   // 越界时返回 defaultEntry
 
-    if(index >= 0 && model->isLoaded(curPath)) {
-        auto img = model->getImage(curPath);
-        if(img) {
+    if(index >= 0) {
+        // cachedImage() 只查缓存（绝不触发解码），一次查找同时完成 isLoaded+get
+        if(auto img = model->cachedImage(curPath)) {
             imageSize = img->size();
             fileSize  = img->fileSize();
         }

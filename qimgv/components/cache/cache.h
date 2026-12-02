@@ -4,11 +4,12 @@
 #include <QString>
 #include <list>
 #include <memory>
-#include <mutex>
-#include <shared_mutex>
 
 #include "sourcecontainers/image.h"
 
+// 线程约束：本类只由 DirectoryModel 在 GUI 线程访问（Loader/Scaler 都不碰
+// Cache）。因此不再用 shared_mutex：原先每次命中都要取共享锁、非 MRU 命中还要
+// 再取一次独占锁，纯属热路径上的原子操作开销。
 class Cache {
 public:
     // maxSize 为个数上限（兼容旧语义）；字节上限默认 2048MB，避免高像素 OOM；
@@ -68,6 +69,4 @@ private:
 
     std::list<Node> lruList;                 // front = MRU, back = LRU
     QHash<QString, ListIt> items;
-
-    mutable std::shared_mutex mRWLock;
 };

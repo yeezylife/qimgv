@@ -9,12 +9,16 @@ Cache::Cache(size_t maxSize, size_t maxBytes)
 }
 
 size_t Cache::estimateBytes(const std::shared_ptr<Image> &img) noexcept {
-    // ⭐ 解码后 QImage 真实像素占用为准，避免按个数淘汰时 20 张高像素即 OOM
+    // ⭐ 优先用 Image 自己的完整驻留估算：静态图会把原图+编辑副本都算上，
+    // 动画会把帧窗口算上，避免 Cache 只看到 getImage() 的一份像素。
     if(img) {
+        const qsizetype bytes = img->memoryBytes();
+        if(bytes > 0)
+            return static_cast<size_t>(bytes);
         if(auto qimg = img->getImage()) {
-            const qsizetype bytes = qimg->sizeInBytes();
-            if(bytes > 0)
-                return static_cast<size_t>(bytes);
+            const qsizetype imageBytes = qimg->sizeInBytes();
+            if(imageBytes > 0)
+                return static_cast<size_t>(imageBytes);
         }
         // 动图/未就绪兜底：至少按文件大小计，避免 0 字节条目永不淘汰
         const qint64 fileBytes = img->fileSize();
@@ -25,24 +29,13 @@ size_t Cache::estimateBytes(const std::shared_ptr<Image> &img) noexcept {
 }
 
 bool Cache::contains(const QString &path) const {
-    std::shared_lock lock(mRWLock);
     return items.contains(path);
 }
 
 std::shared_ptr<Image> Cache::get(const QString &path) {
-    // ⭐ 读多写少：先共享锁探查，已在 MRU 头则直接返回，省掉每次命中的写锁
-    {
-        std::shared_lock lock(mRWLock);
-        auto it = items.find(path);
-        if(it == items.end())
-            return nullptr;
-        if(it.value() == lruList.begin())
-            return it.value()->item;
-    }
-    std::unique_lock lock(mRWLock);
-
     auto it = items.find(path);
-    if (it == items.end()) return nullptr;
+    if (it == items.end())
+        return nullptr;
 
     // 命中即提升到 MRU 头，保证淘汰时 LRU 顺序始终新鲜
     moveToFront(it.value());
@@ -50,13 +43,11 @@ std::shared_ptr<Image> Cache::get(const QString &path) {
 }
 
 std::shared_ptr<Image> Cache::take(const QString &path) {
-    // ⭐ 单锁 get+erase，供 onFileModified 合并 contains+remove+get 三次加锁
-    std::unique_lock lock(mRWLock);
     auto it = items.find(path);
     if(it == items.end())
         return nullptr;
-    // move 而非拷贝：零引用计数操作；返回的临时对象在调用处、锁释放后析构，
-    // 避免 Image 在临界区内释放。调用者若只判空，移动本身无额外成本。
+    // move 而非拷贝：零引用计数操作；返回对象在调用处析构，避免在这里释放
+    // 大块像素。调用者若只判空，移动本身无额外成本。
     auto img = std::move(it.value()->item);
     mCurrentBytes -= it.value()->bytes;
     lruList.erase(it.value());
@@ -71,15 +62,12 @@ bool Cache::rekey(const QString &oldPath, const QString &newPath,
     if(oldPath == newPath)
         return true;
 
-    // 兜底对象的字节数在锁外估算（与 insert 一致：只读已解码尺寸/文件大小，不解码）
+    // 兜底对象的字节数估算只读已解码尺寸/文件大小，不解码
     const size_t authBytes = authoritative ? estimateBytes(authoritative) : 0;
-    // 被覆盖的对象在锁外析构（与 take() 同一约定）：Image 释放可能回收大块像素
-    // 缓冲、停止解码器，不能延长缓存临界区
+    // 被覆盖的对象在临界区外析构：Image 释放可能回收大块像素/停止解码器
     [[maybe_unused]] std::shared_ptr<Image> displaced;
 
     {
-        std::unique_lock lock(mRWLock);
-
         auto it = items.find(oldPath);
         if(it != items.end()) {
             // 链表节点就地改键（迭代器在 erase/insert 之间保持有效），LRU 位置不变
@@ -146,11 +134,8 @@ bool Cache::rekey(const QString &oldPath, const QString &newPath,
 bool Cache::insert(const QString &key, const std::shared_ptr<Image> &img) {
     if (!img || key.isEmpty()) return false;
 
-    // ⭐ 字节估算（getImage() 返回已解码指针 + sizeInBytes，无解码/无 I/O）移到写锁之外，
-    // 缩短临界区：估算不再占用锁，锁内只做 map/链表更新
+    // 估算只读已解码尺寸/完整驻留字节，不触发解码/IO
     const size_t bytes = estimateBytes(img);
-
-    std::unique_lock lock(mRWLock);
 
     auto it = items.find(key);
     if (it != items.end()) {
@@ -177,8 +162,6 @@ bool Cache::insert(const QString &key, const std::shared_ptr<Image> &img) {
 }
 
 void Cache::remove(const QString &path) {
-    std::unique_lock lock(mRWLock);
-
     auto it = items.find(path);
     if (it == items.end()) return;
 
@@ -188,7 +171,6 @@ void Cache::remove(const QString &path) {
 }
 
 void Cache::clear() {
-    std::unique_lock lock(mRWLock);
     lruList.clear();
     items.clear();
     mCurrentBytes = 0;

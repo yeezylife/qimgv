@@ -1,13 +1,22 @@
 #include "directorymodel.h"
 #include "sourcecontainers/fsentry.h"
+#include "utils/pathutils.h"
 #include <QDateTime>
 #include <QScopeGuard>
 #include <QTimer>
+#include <utility>
 
 namespace {
 // QSaveFile 提交后 watcher 事件的抑制窗口。窗口只用于覆盖“本次保存”的
 // 异步事件；事件到达时还会校验 size+mtime，状态不符按外部修改处理。
 constexpr int kSelfWriteSuppressMs = 2000;
+
+// watcher 事件路径和保存对话框路径可能大小写/8.3 拼写不同；用 canonical
+// 路径做标记键（文件不存在时退回 cleanPath），避免因此漏抑制。
+QString selfWriteKey(const QString &path) {
+    const QString canonical = QFileInfo(path).canonicalFilePath();
+    return canonical.isEmpty() ? QDir::cleanPath(path) : canonical;
+}
 } // namespace
 
 DirectoryModel::DirectoryModel(QObject *parent)
@@ -252,21 +261,32 @@ bool DirectoryModel::saveFile(const QString &filePath, const QString &destPath) 
     if(!img)
         return false;
 
+    // 目标可能是模型里已有文件的另一种拼写（大小写/8.3 短名）。先解析到
+    // 模型实际路径，cache.take()/containsFile() 的精确键才不会 miss。
+    QString targetPath = destPath;
+    const QString canonicalTarget = QFileInfo(destPath).canonicalFilePath();
+    if(!canonicalTarget.isEmpty()) {
+        const int targetIndex = dirManager.indexOfFile(canonicalTarget);
+        if(targetIndex >= 0)
+            targetPath = dirManager.filePathAt(targetIndex);
+    }
+
     // 同路径保存，或另存为覆盖了模型里已有文件：保存成功后登记目标文件状态。
     // watcher 的异步事件只有在 size+mtime 仍与本次写入一致时才抑制；
     // 外部修改会因状态不符而正常重载。
-    const bool samePath = (filePath == destPath);
-    const bool overwritesExisting = samePath || dirManager.containsFile(destPath);
+    const bool sameTarget = sameFile(filePath, targetPath);
+    const bool overwritesExisting = sameTarget || dirManager.containsFile(targetPath);
 
     if(img->save(destPath)) {
         if(overwritesExisting) {
-            const QFileInfo fi(destPath);
+            const QFileInfo fi(targetPath);
             if(fi.exists()) {
                 const quint64 token = ++mSelfWriteSerial;
-                mSelfWrittenPaths.insert(destPath,
+                const QString key = selfWriteKey(targetPath);
+                mSelfWrittenPaths.insert(key,
                     {fi.size(), fi.lastModified().toMSecsSinceEpoch(), token});
-                QTimer::singleShot(kSelfWriteSuppressMs, this, [this, destPath, token]() {
-                    auto it = mSelfWrittenPaths.find(destPath);
+                QTimer::singleShot(kSelfWriteSuppressMs, this, [this, key, token]() {
+                    auto it = mSelfWrittenPaths.find(key);
                     if(it != mSelfWrittenPaths.end() && it->token == token)
                         mSelfWrittenPaths.erase(it);
                 });
@@ -281,26 +301,34 @@ bool DirectoryModel::saveFile(const QString &filePath, const QString &destPath) 
             mSelfWrite = prevSelfWrite;
         });
 
-        if(filePath == destPath) {
-            // replace：先刷新缓存字节计数（原图+编辑副本已合并），再刷新模型元数据
+        if(sameTarget) {
+            // replace：先刷新缓存字节计数（原图+编辑副本已合并），再刷新模型元数据。
+            // 用模型里的 filePath（而不是可能为 8.3/不同大小写的 destPath）更新，
+            // 否则 containsFile() 精确查找会 miss，FSEntry 元数据保持旧值。
             cache.insert(filePath, img);
-            dirManager.updateFileEntry(destPath);
+            dirManager.updateFileEntry(filePath);
         } else {
             // save to new path (save as)
             // 目标路径可能已有另一份缓存像素（甚至来自已切换走的旧目录）：
             // 必须在随后 loadPath() 之前失效，否则会显示覆盖前的图。
-            cache.remove(destPath);
+            // take() 把大对象移出 Cache，并在下一轮事件循环释放，避免在保存
+            // 调用栈里同步销毁整张超大图。
+            if(auto displaced = cache.take(targetPath)) {
+                QTimer::singleShot(0, this, [oldImage = std::move(displaced)]() mutable {
+                    oldImage.reset();
+                });
+            }
 
             // only manage files in the same directory
             QFileInfo fiSrc(filePath);
-            QFileInfo fiDest(destPath);
-            if(fiSrc.absolutePath() == fiDest.absolutePath()) {
+            QFileInfo fiDest(targetPath);
+            if(samePath(fiSrc.absolutePath(), fiDest.absolutePath())) {
                 // 先查模型再决定分支，避免 overwrite 路径上 insertFileEntry
                 // 多做一次 directory_entry stat 后才在 containsFile 处失败
-                if(dirManager.containsFile(destPath)) {
+                if(dirManager.containsFile(targetPath)) {
                     // destination file exists - overwrite
-                    dirManager.updateFileEntry(destPath);
-                } else if(dirManager.insertFileEntry(destPath)) {
+                    dirManager.updateFileEntry(targetPath);
+                } else if(dirManager.insertFileEntry(targetPath)) {
                     // 新文件已插入，insertFileEntry 内部已 emit fileAdded，此处不再重复 emit
                 }
             }
@@ -316,7 +344,10 @@ void DirectoryModel::onSortingChanged() {
 }
 
 bool DirectoryModel::isExpectedSelfWrite(const QString &path) {
-    auto it = mSelfWrittenPaths.find(path);
+    if(mSelfWrittenPaths.isEmpty())
+        return false;
+
+    auto it = mSelfWrittenPaths.find(selfWriteKey(path));
     if(it == mSelfWrittenPaths.end())
         return false;
 
@@ -383,7 +414,15 @@ void DirectoryModel::onFileRemoved(const QString &filePath, int index) {
 }
 
 void DirectoryModel::onFileRenamed(const QString &fromPath, int indexFrom, const QString &toPath, int indexTo) {
+    // QSaveFile 的临时文件 -> 目标路径 rename 也走这里：目标缓存已是本次
+    // 保存的最终像素，不能按普通覆盖重命名失效。
+    if(isExpectedSelfWrite(toPath)) {
+        emit fileModified(toPath);
+        return;
+    }
     unload(fromPath);
+    // 覆盖式重命名（toPath 已存在）会让目标路径的缓存像素过期。
+    unload(toPath);
     emit fileRenamed(fromPath, indexFrom, toPath, indexTo);
 }
 
@@ -412,7 +451,8 @@ std::shared_ptr<Image> DirectoryModel::cachedImage(const QString &filePath) {
     return cache.get(filePath);
 }
 
-void DirectoryModel::updateImage(const QString &filePath, const std::shared_ptr<Image> &img) {
+void DirectoryModel::updateImage(const QString &filePath, const std::shared_ptr<Image> &img,
+                                 bool notifyView) {
     if(!containsFile(filePath))
         return;
 
@@ -421,7 +461,7 @@ void DirectoryModel::updateImage(const QString &filePath, const std::shared_ptr<
     // 仍保存加载时的路径，按对象路径插入会把旧键重新建出来（同一张图两份条目）
     if(cache.insert(filePath, img))
         emit imageReady(img, filePath);
-    else
+    else if(notifyView)
         emit imageUpdated(filePath);
 }
 

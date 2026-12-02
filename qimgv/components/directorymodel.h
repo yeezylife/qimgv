@@ -1,6 +1,6 @@
 #pragma once
 #include <QObject>
-#include <QSet>
+#include <QHash>
 #include "cache/cache.h"
 #include "directorymanager/directorymanager.h"
 #include "scaler/scaler.h"
@@ -89,9 +89,17 @@ private:
     // fileModified，但这个变更的最终像素已经在缓存对象里，不能按外部修改把
     // 条目丢掉再同步重解码一遍。
     bool mSelfWrite = false;
-    // QSaveFile 提交后 watcher 还会异步补一个 modify/add 事件；这些路径的缓存
-    // 已经是最终像素，消费一次事件跳过重解码。超时未消费则自动清理。
-    QSet<QString> mSelfWrittenPaths;
+    // QSaveFile 提交后 watcher 还会异步补 modify/add/remove 事件。不能只按
+    // 路径判断来源，否则窗口期内真正的外部修改会被吞掉；记录保存后的
+    // size+mtime，事件到达时文件状态仍一致才认为是本次保存。
+    struct SelfWriteState {
+        qint64 size = 0;
+        qint64 modifiedMs = 0;
+        quint64 token = 0;
+    };
+    QHash<QString, SelfWriteState> mSelfWrittenPaths;
+    quint64 mSelfWriteSerial = 0;
+    bool isExpectedSelfWrite(const QString &path);
 
 private slots:
     void onImageReady(const std::shared_ptr<Image> &img, const QString &path);

@@ -457,23 +457,30 @@ void ImageViewerV2::releasePendingTextures(QCanvasPainter* painter)
 
 QSize ImageViewerV2::sourceTextureUploadTarget() const
 {
-    // 只有缩小显示且源图比视口大时才需要预览纹理。留 25% 余量，
-    // 避免窗口轻微变化就触发一次重新上传。
+    // 只有缩小显示且源图比屏上尺寸大时才需要预览纹理。
+    // 注意不能用 viewport 尺寸：FIT_WIDTH/FIT_HEIGHT 下图片可能在另一个
+    // 方向溢出并被平移，按视口夹取会让可见区域被放大采样而变糊。
     if (mScale >= 1.0f || mSourceImage.isNull())
         return {};
 
-    const qreal maxWidth = static_cast<qreal>(width()) * static_cast<qreal>(dpr) * 1.25;
-    const qreal maxHeight = static_cast<qreal>(height()) * static_cast<qreal>(dpr) * 1.25;
-    if (maxWidth <= 0.0 || maxHeight <= 0.0)
+    const QSize displayed = scaledSizeR();
+    if (displayed.isEmpty())
         return {};
 
-    if (static_cast<qreal>(mSourceImage.width()) <= maxWidth
-        && static_cast<qreal>(mSourceImage.height()) <= maxHeight) {
-        return {};
-    }
+    // 留 25% 余量并对齐到 256 像素：连续 resize 时目标尺寸不会每帧变化，
+    // 避免每个 paint 都做一次全图 SmoothTransformation 重传。
+    constexpr qreal kUploadMargin = 1.25;
+    const auto quantize = [](qreal value) {
+        const int pixels = static_cast<int>(std::ceil(value));
+        return ((pixels + 255) / 256) * 256;
+    };
 
-    return QSize(static_cast<int>(std::ceil(maxWidth)),
-                 static_cast<int>(std::ceil(maxHeight)));
+    const int maxWidth = quantize(static_cast<qreal>(displayed.width()) * kUploadMargin);
+    const int maxHeight = quantize(static_cast<qreal>(displayed.height()) * kUploadMargin);
+    if (mSourceImage.width() <= maxWidth && mSourceImage.height() <= maxHeight)
+        return {};
+
+    return QSize(maxWidth, maxHeight);
 }
 
 QImage ImageViewerV2::prepareTextureImage(const QImage& image, const QSize& maxSize) const

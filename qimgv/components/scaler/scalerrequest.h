@@ -58,8 +58,9 @@ private:
     quint64 m_generation = 0;
 };
 
-// 任务级结构（非每像素热路径）：新增路径快照用于结果归属校验。
-static_assert(sizeof(ScalerRequest) <= 72, "ScalerRequest 体积膨胀：检查新增成员是否必要");
+// 任务级结构（非每像素热路径）：QImage 快照 + 路径快照用于 worker 隔离与
+// 结果归属校验。保留少量 ABI 余量；新增成员前先评估必要性。
+static_assert(sizeof(ScalerRequest) <= 80, "ScalerRequest 体积膨胀：检查新增成员是否必要");
 
 // Qt 元类型（仍然安全）
 Q_DECLARE_METATYPE(ScalerRequest)

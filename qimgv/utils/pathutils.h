@@ -43,14 +43,10 @@ inline bool sameFile(const QString &lhs, const QString &rhs)
            && samePath(canonicalLhs, canonicalRhs);
 }
 
-// 保存目标身份：QSaveFile 提交是“rename 到最终文件名”，POSIX 上如果
-// destPath 本身是符号链接，会替换链接而不是链接目标。因此目标为符号链接时
-// 不能按 canonical 目标判等，否则会把“另存为到 link”误当成覆盖原文件。
+// 保存目标身份：Qt 6.12 QSaveFile::open() 会沿 symLinkTarget() 解析符号链接，
+// 最终 rename 到链接目标而不是替换链接本身。因此这里可以直接按 canonical
+// 文件身份判等；同一 symlink 的不同拼写也会解析到同一目标。
 inline bool sameSaveTarget(const QString &destPath, const QString &sourcePath)
 {
-    if (destPath == sourcePath)
-        return true;
-    if (QFileInfo(destPath).isSymLink())
-        return false;
     return sameFile(destPath, sourcePath);
 }

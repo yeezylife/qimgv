@@ -159,8 +159,8 @@ bool ImageStatic::save(QString destPath) {
     const QString ext = QFileInfo(destPath).suffix();
     const int quality = getSaveQuality(ext);
     // mPath 保留加载时的大小写/8.3 拼写，destPath 可能来自目录枚举；
-    // 文件系统层面同一文件必须用 sameFile（canonical 兜底），而不是 QString
-    // 精确比较，否则 8.3 短名会让保存后的视图回退到未编辑像素。
+    // 必须用 sameSaveTarget（底层 sameFile canonical 判等），而不是 QString
+    // 精确比较，否则短名/符号链接会让保存后的视图回退到未编辑像素。
     const bool replacingSource = sameSaveTarget(destPath, mPath);
 
     // 获取要保存的图像

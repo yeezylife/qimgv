@@ -13,7 +13,7 @@ constexpr int kSelfWriteSuppressMs = 2000;
 
 // watcher 事件路径和保存对话框路径可能大小写/8.3 拼写不同；用 canonical
 // 路径做标记键（文件不存在时退回 cleanPath），避免因此漏抑制。
-// 已持有 QFileInfo 时复用它，避免重复构造，并让键与 size/mtime 取自同一对象。
+// 已持有 QFileInfo 时复用它，避免重复构造。
 QString selfWriteKey(const QFileInfo &info) {
     QString canonical = info.canonicalFilePath();
     if(!canonical.isEmpty())
@@ -351,9 +351,10 @@ bool DirectoryModel::saveFile(const QString &filePath, const QString &destPath) 
         // 键统一在保存后取一次：目标可能到保存时才创建（此前目标不存在，
         // 对它调用 canonicalFilePath() 为空），也可能在解析后被外部删除/改名。
         // 保存后的 selfWriteKey(fi)（正常为 canonical）才是 watcher 事件
-        // 实际使用的键；目标存在时它也与 canonical(resolvedTargetPath)
-        // 指向同一文件，可直接用于失效旧缓存（canonical/8.3 长名键），
-        // 省掉对 resolvedTargetPath 再做一次 canonicalFilePath()。
+        // 实际使用的键；键与下面登记的 size/mtime 取自同一个 fi 快照。
+        // 目标存在时它也与 canonical(resolvedTargetPath) 指向同一文件，
+        // 可直接用于失效旧缓存（canonical/8.3 长名键），省掉对
+        // resolvedTargetPath 再做一次 canonicalFilePath()。
         const QFileInfo fi(targetPath);
         const QString postSaveTargetKey =
             fi.exists() ? selfWriteKey(fi) : QString();
@@ -389,8 +390,9 @@ bool DirectoryModel::saveFile(const QString &filePath, const QString &destPath) 
             invalidateCache(targetPath);
             invalidateCache(destPath);
             invalidateCache(resolvedTargetPath);
-            // 目标已存在时 postSaveTargetKey 与 resolvedTargetPath 相同，这里是
-            // 幂等重复；保留以防保存前 canonical 解析失败、保存后才成功。
+            // canonical 解析成功时 postSaveTargetKey 与 resolvedTargetPath 相同，
+            // 这次失效是幂等重复；解析失败时二者可能不同，保留它以覆盖保存前
+            // canonical 为空、保存后才解析成功的情况。
             invalidateCache(postSaveTargetKey);
             ensureModelEntry(targetPath);
             ensureModelEntry(destPath);

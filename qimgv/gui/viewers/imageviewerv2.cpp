@@ -2136,11 +2136,9 @@ QSize ImageViewerV2::scaledSizeR() const
 
 QRectF ImageViewerV2::scaledRectR() const
 {
-    if (mSourceImage.isNull())
-        return QRectF();
-
-    // 返回与绘制完全一致的浮点矩形，几何消费方（如裁剪遮罩）需要
-    // 整数像素时再自行向外取整，避免在这里提前取整引入子像素误差。
+    // 返回与绘制完全一致的浮点矩形（Widget 逻辑像素）。几何消费方
+    // （如裁剪遮罩）需要整数像素时再自行向外取整，避免提前取整引入
+    // 子像素误差。imageRectViewport() 在无图时已经返回空矩形。
     return imageRectViewport();
 }
 

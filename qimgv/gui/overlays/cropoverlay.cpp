@@ -8,8 +8,9 @@ CropOverlay::CropOverlay(FloatingWidgetContainer *parent)
     setMouseTracking(true);
     setFocusPolicy(Qt::StrongFocus);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    dpr = devicePixelRatioF();
-    handleSize = static_cast<int>(8 * dpr);
+    // QPainter 使用逻辑坐标；手柄尺寸同样按逻辑像素定义。
+    // 这里不能再乘 dpr，否则高 DPI 下手柄会被放大 dpr 倍。
+    handleSize = 8;
 
     if(parent) setContainerSize(parent->size());
     CropOverlay::hide();
@@ -23,10 +24,6 @@ void CropOverlay::setImageRealSize(const QSize& sz) {
 void CropOverlay::setImageDrawRect(const QRectF& rect) {
     imageDrawRect = rect;
     updateSelectionDrawRect();
-}
-
-void CropOverlay::setImageScale(float s) {
-    scale = s;
 }
 
 void CropOverlay::clearSelection() {
@@ -101,6 +98,9 @@ void CropOverlay::paintEvent(QPaintEvent *) {
 
     // 优化5：使用QRegion合并填充外部区域
     QRegion outside(maskRect);
+    // 内部挖空用四舍五入（toRect），而不是和外侧一样向外取整：
+    // 向外取整会在选区外侧留下 1px 未遮罩的亮边；四舍五入的误差
+    // 不超过 0.5px，且落在 1px 选区描边之下，不会露出接缝。
     QRegion inside(selectionDrawRect.toRect());
     p.setClipRegion(outside.subtracted(inside));
     p.fillRect(maskRect, brushInactiveTint);
@@ -125,8 +125,11 @@ void CropOverlay::updateSelectionDrawRect() {
     if (!hasSelection()) return;
     // 记录旧区域用于局部刷新
     oldSelectionDrawRect = selectionDrawRect;
-    selectionDrawRect.setTopLeft(selectionRect.topLeft() * scale + imageDrawRect.topLeft());
-    selectionDrawRect.setSize(selectionRect.size() * scale);
+    const QSizeF drawScale = imageToDrawScale();
+    selectionDrawRect.setTopLeft(QPointF(selectionRect.left() * drawScale.width() + imageDrawRect.left(),
+                                         selectionRect.top() * drawScale.height() + imageDrawRect.top()));
+    selectionDrawRect.setSize(QSizeF(selectionRect.width() * drawScale.width(),
+                                     selectionRect.height() * drawScale.height()));
     updateHandlePositions();
     
     // 优化1：局部刷新
@@ -171,10 +174,21 @@ void CropOverlay::updateHandlePositions() {
     hitHandles[7].setRect(cx - hitHalf, r.bottom() - hitHalf, hitSize, hitSize);
 }
 
+QSizeF CropOverlay::imageToDrawScale() const {
+    // imageRect 是原图像素尺寸，imageDrawRect 是图像在 Widget 上的逻辑
+    // 像素绘制尺寸。直接由两者求 x/y 比例，自动包含 dpr 与缩放取整，
+    // 保证选区绘制/mapToImage 与实际画出的图像完全一致。
+    if (imageRect.width() <= 0.0 || imageRect.height() <= 0.0 ||
+        imageDrawRect.width() <= 0.0 || imageDrawRect.height() <= 0.0)
+        return QSizeF(1.0, 1.0);
+    return QSizeF(imageDrawRect.width() / imageRect.width(),
+                  imageDrawRect.height() / imageRect.height());
+}
+
 QPointF CropOverlay::mapToImage(const QPointF& widgetPos) const {
-    // 优化6：避免临时对象构造
-    qreal x = (widgetPos.x() - imageDrawRect.left()) / scale;
-    qreal y = (widgetPos.y() - imageDrawRect.top()) / scale;
+    const QSizeF drawScale = imageToDrawScale();
+    qreal x = (widgetPos.x() - imageDrawRect.left()) / drawScale.width();
+    qreal y = (widgetPos.y() - imageDrawRect.top()) / drawScale.height();
     x = std::clamp(x, 0.0, imageRect.width());
     y = std::clamp(y, 0.0, imageRect.height());
     return {x, y};
@@ -408,7 +422,9 @@ void CropOverlay::mousePressEvent(QMouseEvent *event) {
 void CropOverlay::mouseMoveEvent(QMouseEvent *event) {
     if (event->buttons() & Qt::LeftButton) {
         QPointF currentPos = event->position();
-        QPointF delta = (currentPos - moveStartPos) / scale;
+        const QSizeF drawScale = imageToDrawScale();
+        QPointF delta((currentPos.x() - moveStartPos.x()) / drawScale.width(),
+                      (currentPos.y() - moveStartPos.y()) / drawScale.height());
         
         // 优化8：分支顺序调整，将最常见路径放在前面
         if (cursorAction == CursorAction::DragMove) {

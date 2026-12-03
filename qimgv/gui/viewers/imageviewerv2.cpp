@@ -230,11 +230,6 @@ bool ImageViewerV2::imageFits() const
     return imageFitsInternal();
 }
 
-float ImageViewerV2::currentScale() const
-{
-    return currentScaleInternal();
-}
-
 void ImageViewerV2::onFullscreenModeChanged(bool mode)
 {
     mIsFullscreen = mode;
@@ -2034,6 +2029,10 @@ QSizeF ImageViewerV2::sourceLogicalSize() const
 
 QSizeF ImageViewerV2::displayedLogicalSize() const
 {
+    // 统一无图契约：scaledRectR()/imageRectViewport() 在无源图时必须为空。
+    if (mSourceImage.isNull())
+        return QSizeF();
+
     if (mDisplayingScaled && !mDisplayImage.isNull()) {
         const qreal imageDpr = qMax<qreal>(0.0001, static_cast<qreal>(dpr));
         return QSizeF(static_cast<qreal>(mDisplayImage.width()) / imageDpr,

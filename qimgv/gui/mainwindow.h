@@ -140,6 +140,8 @@ private:
     void setupRenameOverlay();
     void preShowResize(QSize sz);
     void setInteractionEnabled(bool mode);
+    // 仅刷新裁剪遮罩的几何，不重置 CropPanel 的比例选择
+    void updateCropOverlayGeometry();
 
     // 辅助方法
     QString calculateWindowTitle(bool showStates, const QString& fileSizeStr, const QString& states);

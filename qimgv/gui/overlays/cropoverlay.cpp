@@ -22,8 +22,13 @@ void CropOverlay::setImageRealSize(const QSize& sz) {
 }
 
 void CropOverlay::setImageDrawRect(const QRectF& rect) {
+    if (imageDrawRect == rect)
+        return;
     imageDrawRect = rect;
     updateSelectionDrawRect();
+    // 遮罩范围随 imageDrawRect 变化；updateSelectionDrawRect() 只刷新选区，
+    // 无选区时必须在这里重绘整个 overlay，否则会残留旧尺寸的遮罩。
+    update();
 }
 
 void CropOverlay::clearSelection() {
@@ -99,8 +104,9 @@ void CropOverlay::paintEvent(QPaintEvent *) {
     // 优化5：使用QRegion合并填充外部区域
     QRegion outside(maskRect);
     // 内部挖空用四舍五入（toRect），而不是和外侧一样向外取整：
-    // 向外取整会在选区外侧留下 1px 未遮罩的亮边；四舍五入的误差
-    // 不超过 0.5px，且落在 1px 选区描边之下，不会露出接缝。
+    // 向外取整会在选区外侧留下 1px 未遮罩的亮边。Qt 6 的 toRect()
+    // 对 topLeft 的误差 <= 0.5px，对宽高/右下的误差 <= 0.75px；
+    // 大部分偏差落在 1px 描边之下，极端情况最多残留 < 0.25px 的暗边。
     QRegion inside(selectionDrawRect.toRect());
     p.setClipRegion(outside.subtracted(inside));
     p.fillRect(maskRect, brushInactiveTint);
@@ -126,6 +132,13 @@ void CropOverlay::updateSelectionDrawRect() {
     // 记录旧区域用于局部刷新
     oldSelectionDrawRect = selectionDrawRect;
     const QSizeF drawScale = imageToDrawScale();
+    if (!drawScale.isValid()) {
+        // 图像几何尚未就绪：清空绘制矩形，等下一次 setImageDrawRect() 再恢复。
+        selectionDrawRect = QRectF();
+        updateHandlePositions();
+        update();
+        return;
+    }
     selectionDrawRect.setTopLeft(QPointF(selectionRect.left() * drawScale.width() + imageDrawRect.left(),
                                          selectionRect.top() * drawScale.height() + imageDrawRect.top()));
     selectionDrawRect.setSize(QSizeF(selectionRect.width() * drawScale.width(),
@@ -178,15 +191,18 @@ QSizeF CropOverlay::imageToDrawScale() const {
     // imageRect 是原图像素尺寸，imageDrawRect 是图像在 Widget 上的逻辑
     // 像素绘制尺寸。直接由两者求 x/y 比例，自动包含 dpr 与缩放取整，
     // 保证选区绘制/mapToImage 与实际画出的图像完全一致。
+    // 几何尚未就绪时返回空 QSizeF，由调用方跳过映射，避免用 1:1 静默算错。
     if (imageRect.width() <= 0.0 || imageRect.height() <= 0.0 ||
         imageDrawRect.width() <= 0.0 || imageDrawRect.height() <= 0.0)
-        return QSizeF(1.0, 1.0);
+        return QSizeF();
     return QSizeF(imageDrawRect.width() / imageRect.width(),
                   imageDrawRect.height() / imageRect.height());
 }
 
 QPointF CropOverlay::mapToImage(const QPointF& widgetPos) const {
     const QSizeF drawScale = imageToDrawScale();
+    if (!drawScale.isValid())
+        return QPointF(0, 0);
     qreal x = (widgetPos.x() - imageDrawRect.left()) / drawScale.width();
     qreal y = (widgetPos.y() - imageDrawRect.top()) / drawScale.height();
     x = std::clamp(x, 0.0, imageRect.width());
@@ -423,6 +439,11 @@ void CropOverlay::mouseMoveEvent(QMouseEvent *event) {
     if (event->buttons() & Qt::LeftButton) {
         QPointF currentPos = event->position();
         const QSizeF drawScale = imageToDrawScale();
+        if (!drawScale.isValid()) {
+            // 图像几何尚未就绪，不进入拖拽计算，避免除零。
+            moveStartPos = currentPos;
+            return;
+        }
         QPointF delta((currentPos.x() - moveStartPos.x()) / drawScale.width(),
                       (currentPos.y() - moveStartPos.y()) / drawScale.height());
         

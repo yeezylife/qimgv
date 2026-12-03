@@ -95,6 +95,7 @@ private:
     // 坐标映射
     [[nodiscard]] QPointF mapToImage(const QPointF& widgetPos) const;
     // 原图像素 -> Widget 逻辑像素的 x/y 比例（由 imageRect / imageDrawRect 推导）
+    // 几何尚未就绪时返回空 QSizeF
     [[nodiscard]] QSizeF imageToDrawScale() const;
     void recalculateGeometry() override;
     

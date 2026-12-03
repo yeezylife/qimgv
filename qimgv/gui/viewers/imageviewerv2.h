@@ -52,7 +52,6 @@ public:
 
     ImageFitMode fitMode() const;
     QRectF scaledRectR() const;
-    float currentScale() const;
     QSize sourceSize() const;
     bool isDisplaying() const;
     bool imageFits() const;

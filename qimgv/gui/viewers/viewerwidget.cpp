@@ -69,12 +69,6 @@ QRectF ViewerWidget::imageRect() {
     return QRectF();
 }
 
-float ViewerWidget::currentScale() {
-    if(currentWidget == IMAGEVIEWER)
-        return imageViewer->currentScale();
-    return 1.0f;
-}
-
 QSize ViewerWidget::sourceSize() {
     if(currentWidget == IMAGEVIEWER)
         return imageViewer->sourceSize();
@@ -162,6 +156,8 @@ void ViewerWidget::disableVideoPlayer() {
 }
 
 void ViewerWidget::onScaleChanged(qreal scale, bool silent) {
+    // 缩放/DPI 变化会改变图像在控件上的绘制矩形，裁剪遮罩需要同步
+    emit imageGeometryChanged();
     zoomIndicator->setScale(scale);   // 始终同步比例数值
     if(scale == 1.0f) {
         zoomIndicator->hide();
@@ -298,6 +294,8 @@ ImageFitMode ViewerWidget::fitMode() {
 
 void ViewerWidget::onScalingFinished(const QImage& scaled, quint64 requestToken) {
     imageViewer->setScaledImage(scaled, requestToken);
+    // CPU 缩放帧换入后显示尺寸可能按整数像素变化，遮罩需要重新取几何
+    emit imageGeometryChanged();
 }
 
 void ViewerWidget::closeImage() {

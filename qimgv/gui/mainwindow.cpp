@@ -68,6 +68,8 @@ void MW::setupUi() {
     floatingMessage = new FloatingMessageProxy(viewerWidget);
     
     connect(viewerWidget, &ViewerWidget::scalingRequested, this, &MW::scalingRequested);
+    // 缩放/DPI 变化会改变图像绘制矩形，裁剪遮罩需要同步几何
+    connect(viewerWidget, &ViewerWidget::imageGeometryChanged, this, &MW::updateCropOverlayGeometry);
     connect(viewerWidget, &ViewerWidget::draggedOut, this, qOverload<>(&MW::draggedOut));
     connect(viewerWidget, &ViewerWidget::playbackFinished, this, &MW::playbackFinished);
     connect(viewerWidget, &ViewerWidget::showScriptSettings, this, &MW::showScriptSettings);
@@ -455,10 +457,12 @@ void MW::dropEvent(QDropEvent *event) {
 }
 
 void MW::resizeEvent(QResizeEvent *event) {
-    if(activeSidePanel == SIDEPANEL_CROP) {
-        cropOverlay->setImageDrawRect(viewerWidget->imageRect());
-    }
     FloatingWidgetContainer::resizeEvent(event);
+    if(activeSidePanel == SIDEPANEL_CROP) {
+        // 子控件布局和 viewer 的 resize/fit 在本次事件返回后才稳定；延后一轮
+        // 再取 imageDrawRect，否则这里读到的是 viewer 的旧尺寸。
+        QTimer::singleShot(0, this, &MW::updateCropOverlayGeometry);
+    }
 }
 
 void MW::showDefault() {
@@ -636,10 +640,18 @@ void MW::showWindowed() {
 
 void MW::updateCropPanelData() {
     if(cropPanel && activeSidePanel == SIDEPANEL_CROP) {
-        cropPanel->setImageRealSize(viewerWidget->sourceSize());
+        const QSize sourceSize = viewerWidget->sourceSize();
+        // 先同步原图尺寸，再更新绘制矩形：imageToDrawScale() 同时依赖两者，
+        // 避免用旧 imageRect / 新 imageDrawRect 做一次无意义的中间计算。
+        cropPanel->setImageRealSize(sourceSize);
+        cropOverlay->setImageRealSize(sourceSize);
         cropOverlay->setImageDrawRect(viewerWidget->imageRect());
-        cropOverlay->setImageRealSize(viewerWidget->sourceSize());
     }
+}
+
+void MW::updateCropOverlayGeometry() {
+    if(cropOverlay && activeSidePanel == SIDEPANEL_CROP)
+        cropOverlay->setImageDrawRect(viewerWidget->imageRect());
 }
 
 void MW::showSaveOverlay() {

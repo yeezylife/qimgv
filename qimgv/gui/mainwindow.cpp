@@ -456,7 +456,6 @@ void MW::dropEvent(QDropEvent *event) {
 
 void MW::resizeEvent(QResizeEvent *event) {
     if(activeSidePanel == SIDEPANEL_CROP) {
-        cropOverlay->setImageScale(viewerWidget->currentScale());
         cropOverlay->setImageDrawRect(viewerWidget->imageRect());
     }
     FloatingWidgetContainer::resizeEvent(event);
@@ -639,7 +638,6 @@ void MW::updateCropPanelData() {
     if(cropPanel && activeSidePanel == SIDEPANEL_CROP) {
         cropPanel->setImageRealSize(viewerWidget->sourceSize());
         cropOverlay->setImageDrawRect(viewerWidget->imageRect());
-        cropOverlay->setImageScale(viewerWidget->currentScale());
         cropOverlay->setImageRealSize(viewerWidget->sourceSize());
     }
 }

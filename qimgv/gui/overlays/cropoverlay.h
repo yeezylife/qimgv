@@ -28,7 +28,6 @@ public:
     
     void setImageDrawRect(const QRectF& rect);
     void setImageRealSize(const QSize& sz);
-    void setImageScale(float s);
     void clearSelection();
 
 signals:
@@ -66,8 +65,6 @@ private:
     QPointF resizeAnchor;
     QPointF aspectRatio{16.0, 9.0};
     qreal cachedRatio = 16.0 / 9.0; // 优化2：缓存比例
-    float scale = 1.0f;
-    qreal dpr = 1.0;
     bool lockAspectRatio = false;
     CursorAction cursorAction = CursorAction::None;
     CursorAction lastCursorAction = CursorAction::None; // 上次设置的光标动作，避免重复 setCursor
@@ -97,6 +94,8 @@ private:
     
     // 坐标映射
     [[nodiscard]] QPointF mapToImage(const QPointF& widgetPos) const;
+    // 原图像素 -> Widget 逻辑像素的 x/y 比例（由 imageRect / imageDrawRect 推导）
+    [[nodiscard]] QSizeF imageToDrawScale() const;
     void recalculateGeometry() override;
     
     // 辅助函数

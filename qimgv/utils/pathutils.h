@@ -50,22 +50,22 @@ inline bool sameFile(const QString &lhs, const QString &rhs)
 // 原始 destPath，不能拿本函数结果去覆盖保存路径。
 inline QString normalizedSaveTargetPath(const QString &path)
 {
-    if(path.isEmpty())
+    if (path.isEmpty())
         return QString();
 
     const QFileInfo info(path);
     const QString canonical = info.canonicalFilePath();
-    if(!canonical.isEmpty())
+    if (!canonical.isEmpty())
         return canonical;
 
     QString normalized = QDir::fromNativeSeparators(path);
     const qsizetype slash = normalized.lastIndexOf(u'/');
-    if(slash > 0) {
+    if (slash > 0) {
         QString parent = normalized.left(slash);
-        if(parent.size() == 2 && parent.at(1) == QLatin1Char(':'))
+        if (parent.size() == 2 && parent.at(1) == QLatin1Char(':'))
             parent += QLatin1Char('/');
         const QString canonicalParent = QFileInfo(parent).canonicalFilePath();
-        if(!canonicalParent.isEmpty())
+        if (!canonicalParent.isEmpty())
             return QDir(canonicalParent).filePath(info.fileName());
     }
     return info.absoluteFilePath();
@@ -77,14 +77,13 @@ inline QString normalizedSaveTargetPath(const QString &path)
 // 返回最后解析到的路径；只有首层为空或 128 层循环才回到原路径。
 inline QString resolvedSaveTargetPath(const QString &path)
 {
-    if(path.isEmpty())
+    if (path.isEmpty())
         return QString();
 
     QFileInfo info(path);
     if (!info.isSymLink())
         return normalizedSaveTargetPath(path);
 
-    const QString original = info.absoluteFilePath();
     int maxDepth = 128;
     for (QString target; maxDepth; --maxDepth) {
         target = info.symLinkTarget();
@@ -116,19 +115,19 @@ inline bool sameMissingSaveTarget(const QString &lhs, const QString &rhs)
 // 对“目标不存在”和“循环链接”都返回空，不能用来替代上面的解析。
 inline bool sameSaveTarget(const QString &destPath, const QString &sourcePath)
 {
-    if(destPath.isEmpty() || sourcePath.isEmpty())
+    if (destPath.isEmpty() || sourcePath.isEmpty())
         return false;
 
     const QString destTarget = resolvedSaveTargetPath(destPath);
     const QString sourceTarget = resolvedSaveTargetPath(sourcePath);
-    if(destTarget.isEmpty() || sourceTarget.isEmpty())
+    if (destTarget.isEmpty() || sourceTarget.isEmpty())
         return false;
-    if(destTarget == sourceTarget)
+    if (destTarget == sourceTarget)
         return true;
 
     const QString canonicalDest = QFileInfo(destTarget).canonicalFilePath();
     const QString canonicalSource = QFileInfo(sourceTarget).canonicalFilePath();
-    if(!canonicalDest.isEmpty() && !canonicalSource.isEmpty())
+    if (!canonicalDest.isEmpty() && !canonicalSource.isEmpty())
         return samePath(canonicalDest, canonicalSource);
 
     return sameMissingSaveTarget(destTarget, sourceTarget);

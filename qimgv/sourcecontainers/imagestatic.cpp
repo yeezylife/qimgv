@@ -159,6 +159,7 @@ bool ImageStatic::save(QString destPath) {
     // QSaveFile 会沿 symlink 写最终目标（悬空链接也写到目标路径）；
     // 扩展名/编码格式应以实际写入路径为准。
     const QString formatPath = resolvedSaveTargetPath(destPath);
+    const bool targetExists = QFileInfo(formatPath).exists();
     QString ext = QFileInfo(formatPath).suffix();
     if(ext.isEmpty())
         ext = QFileInfo(destPath).suffix();
@@ -178,15 +179,17 @@ bool ImageStatic::save(QString destPath) {
                && supportedFormats.contains(normalizedFormat(suffix));
     };
     if(!isSupported(ext)) {
+        // 已存在的目标后缀不受支持时保持原后缀，让 writer 明确失败；
+        // 只有目标尚未创建或后缀为空时才回退到链接名后缀。
         const QString fallbackExt = QFileInfo(destPath).suffix();
-        if(isSupported(fallbackExt))
+        if((!targetExists || ext.isEmpty()) && isSupported(fallbackExt))
             ext = fallbackExt;
     }
 
     const int quality = getSaveQuality(ext);
     // mPath 保留加载时的大小写/8.3 拼写，destPath 可能来自目录枚举；
-    // 必须用 sameSaveTarget（底层 sameFile canonical 判等），而不是 QString
-    // 精确比较，否则短名/符号链接会让保存后的视图回退到未编辑像素。
+    // 必须用 sameSaveTarget（按 QSaveFile 语义解析链接并比较最终目标），
+    // 而不是 QString 精确比较，否则短名/符号链接会让保存后的视图回退到未编辑像素。
     const bool replacingSource = sameSaveTarget(destPath, mPath);
 
     // 获取要保存的图像

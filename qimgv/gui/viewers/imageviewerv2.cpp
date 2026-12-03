@@ -1030,6 +1030,9 @@ bool ImageViewerV2::setScaledImage(QImage&& newFrame, quint64 requestToken)
     ++mDisplaySerial;
     invalidateImageTexture();
     update();
+    // 缩放帧换入后显示尺寸可能按整数像素变化；通知由几何所有者统一发出，
+    // 调用方（ViewerWidget）不需要再补发。
+    emit imageGeometryChanged();
     return true;
 }
 
@@ -1547,7 +1550,8 @@ void ImageViewerV2::applyInitialFit()
     if (!keepFitMode || imageFitMode == FIT_FREE)
         imageFitMode = imageFitModeDefault;
 
-    if (mViewLock == LOCK_NONE) {
+    const bool lockedView = (mViewLock != LOCK_NONE);
+    if (!lockedView) {
         applyFitMode();
     } else {
         imageFitMode = FIT_FREE;
@@ -1557,8 +1561,10 @@ void ImageViewerV2::applyInitialFit()
     }
 
     mSilentScaleChange = false;
-    // 锁定视图路径不经过 applyFitMode()，这里统一补一次几何通知
-    emit imageGeometryChanged();
+    // applyFitMode() 已自行通知；锁定视图路径绕过它，且 applySavedViewportPos()
+    // 之后几何才最终稳定，这里补发一次。
+    if (lockedView)
+        emit imageGeometryChanged();
 }
 
 void ImageViewerV2::applyFitMode()
@@ -1975,7 +1981,8 @@ void ImageViewerV2::resizeEvent(QResizeEvent* event)
         stopPosAnimation();
         updateMinScale();
 
-        if (imageFitMode == FIT_FREE || imageFitMode == FIT_ORIGINAL) {
+        const bool viewOnly = (imageFitMode == FIT_FREE || imageFitMode == FIT_ORIGINAL);
+        if (viewOnly) {
             adjustViewport();
         } else {
             mSilentScaleChange = true;
@@ -1988,8 +1995,10 @@ void ImageViewerV2::resizeEvent(QResizeEvent* event)
         scheduleScaling();
 
         saveViewportPos();
-        // FIT_FREE / FIT_ORIGINAL 只调整视图中心，也要通知最终几何
-        emit imageGeometryChanged();
+        // applyFitMode() 已通知；FIT_FREE / FIT_ORIGINAL 不经过它。
+        // 即使 centerOn 没有移动，viewport 尺寸变化本身也会改变显示矩形。
+        if (viewOnly)
+            emit imageGeometryChanged();
     }
 }
 
@@ -2097,6 +2106,9 @@ void ImageViewerV2::centerOn(QPointF scenePos)
         return;
     mViewCenter = scenePos;
     update();
+    // 平移/滚动只改变 mViewCenter，同样会移动 imageRectViewport()。
+    // 在这里统一通知；缩放/fit 路径会在最终状态再补发一次，消费方需容忍重复。
+    emit imageGeometryChanged();
 }
 
 void ImageViewerV2::centerOn(qreal x, qreal y)

@@ -70,7 +70,8 @@ private slots:
 
 signals:
     void scalingRequested(QSize, quint64);
-    // 图像显示矩形已变化（缩放/DPI/viewer resize/CPU 缩放完成），供裁剪遮罩刷新几何
+    // 图像显示矩形已变化（缩放/DPI/viewer resize/平移/CPU 缩放完成），
+    // 供裁剪遮罩刷新几何；同一矩形可能收到多次通知。
     void imageGeometryChanged();
     void zoomIn();
     void zoomOut();

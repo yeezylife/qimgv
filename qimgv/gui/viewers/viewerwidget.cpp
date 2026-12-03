@@ -36,7 +36,7 @@ ViewerWidget::ViewerWidget(QWidget *parent)
 
     connect(imageViewer, &ImageViewerV2::scalingRequested, this, &ViewerWidget::scalingRequested);
     connect(imageViewer, &ImageViewerV2::scaleChanged, this, &ViewerWidget::onScaleChanged);
-    // 几何刷新与 scaleChanged 解耦：DPI/resize/centerOn 变化不一定改变 mScale
+    // 几何刷新与 scaleChanged 解耦：DPI/resize/平移变化不一定改变 mScale
     connect(imageViewer, &ImageViewerV2::imageGeometryChanged, this, &ViewerWidget::imageGeometryChanged);
     connect(imageViewer, &ImageViewerV2::playbackFinished, this, &ViewerWidget::onAnimationPlaybackFinished);
     connect(this, &ViewerWidget::toggleTransparencyGrid, imageViewer, &ImageViewerV2::toggleTransparencyGrid);
@@ -293,9 +293,9 @@ ImageFitMode ViewerWidget::fitMode() {
 }
 
 void ViewerWidget::onScalingFinished(const QImage& scaled, quint64 requestToken) {
-    // 只有帧真正换入才通知：过期/尺寸不匹配的结果不应触发遮罩重算
-    if (imageViewer->setScaledImage(scaled, requestToken))
-        emit imageGeometryChanged();
+    // 帧换入成功时由 ImageViewerV2 自行发出 imageGeometryChanged，
+    // 过期/尺寸不匹配的结果不会触发遮罩重算。
+    imageViewer->setScaledImage(scaled, requestToken);
 }
 
 void ViewerWidget::closeImage() {

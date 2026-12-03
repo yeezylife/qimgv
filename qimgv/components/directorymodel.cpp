@@ -364,8 +364,8 @@ bool DirectoryModel::saveFile(const QString &filePath, const QString &destPath) 
             mSelfWrite = prevSelfWrite;
         });
 
-        // 保存前的 canonical 目标（存在时）以及保存后新建目标的 canonical
-        // 路径都可能对应旧 Cache 键，补一次失效。
+        // 保存前的 canonical 目标已由 resolvedTargetPath 覆盖；目标在保存前
+        // 不存在时，保存后才会出现 canonical/8.3 长名键，再补一次失效。
         const QString postSaveCanonicalTarget =
             QFileInfo(resolvedTargetPath).canonicalFilePath();
 
@@ -381,7 +381,6 @@ bool DirectoryModel::saveFile(const QString &filePath, const QString &destPath) 
             invalidateCache(targetPath);
             invalidateCache(destPath);
             invalidateCache(resolvedTargetPath);
-            invalidateCache(canonicalTarget);
             invalidateCache(postSaveCanonicalTarget);
             ensureModelEntry(targetPath);
             ensureModelEntry(destPath);
@@ -392,7 +391,6 @@ bool DirectoryModel::saveFile(const QString &filePath, const QString &destPath) 
             invalidateCache(targetPath);
             invalidateCache(destPath);
             invalidateCache(resolvedTargetPath);
-            invalidateCache(canonicalTarget);
             invalidateCache(postSaveCanonicalTarget);
 
             ensureModelEntry(targetPath);

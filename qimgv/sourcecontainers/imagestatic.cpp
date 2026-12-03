@@ -164,8 +164,9 @@ bool ImageStatic::save(QString destPath) {
     if(ext.isEmpty())
         ext = QFileInfo(destPath).suffix();
 
-    // 目标后缀可能是 raw 等 QImageWriter 不支持的格式；回退到链接名后缀
-    // （若该后缀受支持）。否则保留原后缀，让 writer 给出明确错误。
+    // 目标后缀可能是 raw 等 QImageWriter 不支持的格式：目标尚未创建时回退到
+    // 链接名后缀（若受支持）；已存在的目标保持原后缀，让 writer 明确失败，
+    // 避免把编码后的字节写进后缀不匹配的既有文件。
     const QList<QByteArray> supportedFormats = QImageWriter::supportedImageFormats();
     const auto normalizedFormat = [](const QString &suffix) {
         QByteArray format = suffix.toLower().toUtf8();
@@ -179,10 +180,8 @@ bool ImageStatic::save(QString destPath) {
                && supportedFormats.contains(normalizedFormat(suffix));
     };
     if(!isSupported(ext)) {
-        // 已存在的目标后缀不受支持时保持原后缀，让 writer 明确失败；
-        // 只有目标尚未创建或后缀为空时才回退到链接名后缀。
         const QString fallbackExt = QFileInfo(destPath).suffix();
-        if((!targetExists || ext.isEmpty()) && isSupported(fallbackExt))
+        if(!targetExists && isSupported(fallbackExt))
             ext = fallbackExt;
     }
 

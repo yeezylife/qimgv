@@ -2139,8 +2139,10 @@ QRect ImageViewerV2::scaledRectR() const
     if (mSourceImage.isNull())
         return QRect();
 
-    const QRectF mapped = imageRectViewport();
-    return QRect(mapped.topLeft().toPoint(), mapped.bottomRight().toPoint());
+    // 图像按浮点矩形绘制，取整必须向外（floor 左上 / ceil 右下）。
+    // 用 toPoint() 四舍五入会把小数左边界推到右侧，竖图适配高度后裁剪遮罩
+    // 就会在左侧漏出一条 1px 的未覆盖条。
+    return imageRectViewport().toAlignedRect();
 }
 
 QSize ImageViewerV2::sourceSize() const

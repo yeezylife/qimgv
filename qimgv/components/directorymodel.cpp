@@ -263,34 +263,38 @@ bool DirectoryModel::saveFile(const QString &filePath, const QString &destPath) 
 
     // 目标可能是模型里已有文件的另一种拼写（大小写/8.3 短名）。先解析到
     // 模型实际路径，cache.take()/containsFile() 的精确键才不会 miss。
+    // 符号链接目标例外：QSaveFile 会替换链接本身，不能把它解析成链接目标。
     QString targetPath = destPath;
-    const QString canonicalTarget = QFileInfo(destPath).canonicalFilePath();
-    if(!canonicalTarget.isEmpty()) {
-        const int targetIndex = dirManager.indexOfFile(canonicalTarget);
-        if(targetIndex >= 0)
-            targetPath = dirManager.filePathAt(targetIndex);
+    const QFileInfo destInfo(destPath);
+    if(!destInfo.isSymLink()) {
+        const QString canonicalTarget = destInfo.canonicalFilePath();
+        if(!canonicalTarget.isEmpty()) {
+            const int targetIndex = dirManager.indexOfFile(canonicalTarget);
+            if(targetIndex >= 0)
+                targetPath = dirManager.filePathAt(targetIndex);
+        }
     }
 
     // 同路径保存，或另存为覆盖了模型里已有文件：保存成功后登记目标文件状态。
     // watcher 的异步事件只有在 size+mtime 仍与本次写入一致时才抑制；
     // 外部修改会因状态不符而正常重载。
-    const bool sameTarget = sameFile(filePath, targetPath);
-    const bool overwritesExisting = sameTarget || dirManager.containsFile(targetPath);
+    const bool sameTarget = sameSaveTarget(targetPath, filePath);
 
     if(img->save(destPath)) {
-        if(overwritesExisting) {
-            const QFileInfo fi(targetPath);
-            if(fi.exists()) {
-                const quint64 token = ++mSelfWriteSerial;
-                const QString key = selfWriteKey(targetPath);
-                mSelfWrittenPaths.insert(key,
-                    {fi.size(), fi.lastModified().toMSecsSinceEpoch(), token});
-                QTimer::singleShot(kSelfWriteSuppressMs, this, [this, key, token]() {
-                    auto it = mSelfWrittenPaths.find(key);
-                    if(it != mSelfWrittenPaths.end() && it->token == token)
-                        mSelfWrittenPaths.erase(it);
-                });
-            }
+        // 无论覆盖旧文件还是另存为新文件，都要登记目标状态：insertFileEntry()
+        // 之后 watcher 的 ADDED/rename 可能晚于异步 loadPath() 到达，不登记会
+        // 让新文件刚解码进缓存就被当成外部修改再同步解码一次。
+        const QFileInfo fi(targetPath);
+        if(fi.exists()) {
+            const quint64 token = ++mSelfWriteSerial;
+            const QString key = selfWriteKey(targetPath);
+            mSelfWrittenPaths.insert(key,
+                {fi.size(), fi.lastModified().toMSecsSinceEpoch(), token});
+            QTimer::singleShot(kSelfWriteSuppressMs, this, [this, key, token]() {
+                auto it = mSelfWrittenPaths.find(key);
+                if(it != mSelfWrittenPaths.end() && it->token == token)
+                    mSelfWrittenPaths.erase(it);
+            });
         }
         // 保存写入的最终像素已知；updateFileEntry() 会同步发出 fileModified，
         // 用作用域 guard 标记“自写”，让 onFileModified() 只刷新元数据、

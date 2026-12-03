@@ -280,6 +280,29 @@ bool DirectoryModel::saveFile(const QString &filePath, const QString &destPath) 
         if(targetIndex >= 0)
             targetPath = dirManager.filePathAt(targetIndex);
     }
+    // QSaveFile 实际写入的最终路径。即使它不属于当前目录模型，Cache 也可能
+    // 保留之前浏览其他目录时的旧条目，必须按真实路径失效。
+    const QString resolvedTargetPath = canonicalTarget.isEmpty() ? destPath : canonicalTarget;
+
+    const auto invalidateCache = [&](const QString &path) {
+        // 不能用 samePath 跳过：源路径和链接别名可能是同一文件的不同缓存键，
+        // 这里只保护已经重新插入的源键本身。
+        if(path.isEmpty() || path == filePath)
+            return;
+        if(auto displaced = cache.take(path))
+            deferRelease(std::move(displaced));
+    };
+    const auto ensureModelEntry = [&](const QString &path) {
+        if(path.isEmpty() || path == filePath)
+            return;
+        if(dirManager.containsFile(path)) {
+            dirManager.updateFileEntry(path);
+            return;
+        }
+        // 只把当前目录内的条目加进模型；真实目标在其他目录时不要污染列表。
+        if(samePath(QFileInfo(path).absolutePath(), QFileInfo(filePath).absolutePath()))
+            dirManager.insertFileEntry(path);
+    };
 
     // 保存成功后无条件登记目标文件状态（覆盖已有文件或另存为新文件都登记）。
     // watcher 的异步事件只有在 size+mtime 仍与本次写入一致时才抑制；
@@ -318,41 +341,22 @@ bool DirectoryModel::saveFile(const QString &filePath, const QString &destPath) 
             cache.insert(filePath, img);
             dirManager.updateFileEntry(filePath);
 
-            // 源/目标路径可能是符号链接的不同拼写，QSaveFile 实际写入的是
-            // targetPath；目标模型条目/Cache 可能还是覆盖前像素，必须失效。
-            if(!samePath(targetPath, filePath)) {
-                if(auto displaced = cache.take(targetPath))
-                    deferRelease(std::move(displaced));
-                dirManager.updateFileEntry(targetPath);
-            }
-            // 目标路径本身若是另一个指向同一文件的链接，其目录项缓存也要失效。
-            if(!samePath(destPath, filePath) && !samePath(destPath, targetPath)) {
-                if(auto displaced = cache.take(destPath))
-                    deferRelease(std::move(displaced));
-                dirManager.updateFileEntry(destPath);
-            }
+            // QSaveFile 实际写入 resolvedTargetPath；targetPath/destPath 可能是
+            // 同一文件的其他缓存键或链接目录项，全部失效并刷新元数据。
+            invalidateCache(targetPath);
+            invalidateCache(destPath);
+            invalidateCache(resolvedTargetPath);
+            ensureModelEntry(targetPath);
+            ensureModelEntry(destPath);
         } else {
             // save to new path (save as)
-            // 目标路径可能已有另一份缓存像素（甚至来自已切换走的旧目录）：
-            // 必须在随后 loadPath() 之前失效，否则会显示覆盖前的图。
-            // take() 把大对象移出 Cache，并在下一轮事件循环释放，避免在保存
-            // 调用栈里同步销毁整张超大图。
-            if(auto displaced = cache.take(targetPath))
-                deferRelease(std::move(displaced));
+            // 目标真实路径、模型路径、链接拼写都可能已有旧缓存；全部失效。
+            invalidateCache(targetPath);
+            invalidateCache(destPath);
+            invalidateCache(resolvedTargetPath);
 
-            // only manage files in the same directory
-            QFileInfo fiSrc(filePath);
-            QFileInfo fiDest(targetPath);
-            if(samePath(fiSrc.absolutePath(), fiDest.absolutePath())) {
-                // 先查模型再决定分支，避免 overwrite 路径上 insertFileEntry
-                // 多做一次 directory_entry stat 后才在 containsFile 处失败
-                if(dirManager.containsFile(targetPath)) {
-                    // destination file exists - overwrite
-                    dirManager.updateFileEntry(targetPath);
-                } else if(dirManager.insertFileEntry(targetPath)) {
-                    // 新文件已插入，insertFileEntry 内部已 emit fileAdded，此处不再重复 emit
-                }
-            }
+            ensureModelEntry(targetPath);
+            ensureModelEntry(destPath);
         }
         return true;
     }

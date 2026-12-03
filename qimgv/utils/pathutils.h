@@ -46,6 +46,8 @@ inline bool sameFile(const QString &lhs, const QString &rhs)
 // 保存目标身份：Qt 6.12 QSaveFile::open() 会沿 symLinkTarget() 解析符号链接，
 // 最终 rename 到链接目标而不是替换链接本身。因此这里可以直接按 canonical
 // 文件身份判等；同一 symlink 的不同拼写也会解析到同一目标。
+// 悬空/循环链接的 canonicalFilePath() 为空，会判为非同一目标并走另存为；
+// 这与 QSaveFile 退化为写链接路径本身的行为一致。
 inline bool sameSaveTarget(const QString &destPath, const QString &sourcePath)
 {
     return sameFile(destPath, sourcePath);

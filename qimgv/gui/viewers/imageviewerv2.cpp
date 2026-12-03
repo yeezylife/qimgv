@@ -1008,28 +1008,29 @@ void ImageViewerV2::closeImage()
     reset();
 }
 
-void ImageViewerV2::setScaledImage(const QImage& newFrame, quint64 requestToken)
+bool ImageViewerV2::setScaledImage(const QImage& newFrame, quint64 requestToken)
 {
-    setScaledImage(QImage(newFrame), requestToken);
+    return setScaledImage(QImage(newFrame), requestToken);
 }
 
-void ImageViewerV2::setScaledImage(QImage&& newFrame, quint64 requestToken)
+bool ImageViewerV2::setScaledImage(QImage&& newFrame, quint64 requestToken)
 {
     // A token of 0 means "no request", and a different token means the image or
     // zoom changed while the worker was running: never let that old result
     // overwrite the current picture.
     if (requestToken == 0 || requestToken != mActiveScalingRequest)
-        return;
+        return false;
     if (newFrame.isNull())
-        return;
+        return false;
     if (!movie && newFrame.size() != scaledSizeR())
-        return;
+        return false;
 
     mDisplayImage = std::move(newFrame);
     mDisplayingScaled = true;
     ++mDisplaySerial;
     invalidateImageTexture();
     update();
+    return true;
 }
 
 void ImageViewerV2::swapToOriginalImage()
@@ -1321,6 +1322,7 @@ void ImageViewerV2::zoomAnchored(float newScale)
     if (current == newScale) {
         // 缩放量不变时仍做一次边缘钳制，等价原调用方的 adjustViewport
         centerOn(clampViewportCenter(viewportCenterScene()));
+        emit imageGeometryChanged();
         return;
     }
 
@@ -1342,6 +1344,8 @@ void ImageViewerV2::zoomAnchored(float newScale)
     // 停顿 80ms 后才请求一次缩放。期间视图用源图纹理采样做近似显示，
     // 不必为每一个中间缩放比例白算一整张图
     scheduleScaling();
+    // 等 centerOn() 完成后再通知，保证消费方读到的是最终显示矩形
+    emit imageGeometryChanged();
 }
 
 void ImageViewerV2::scheduleScaling()
@@ -1553,6 +1557,8 @@ void ImageViewerV2::applyInitialFit()
     }
 
     mSilentScaleChange = false;
+    // 锁定视图路径不经过 applyFitMode()，这里统一补一次几何通知
+    emit imageGeometryChanged();
 }
 
 void ImageViewerV2::applyFitMode()
@@ -1564,6 +1570,9 @@ void ImageViewerV2::applyFitMode()
         case FIT_WINDOW_STRETCH: fitWindowStretch(); break;
         default: break;
     }
+    // fit*() 内部可能只调整 centerOn，FIT_FREE 甚至不改变缩放；
+    // 统一在这里等几何稳定后通知
+    emit imageGeometryChanged();
 }
 
 void ImageViewerV2::setFitOriginal()
@@ -1979,6 +1988,8 @@ void ImageViewerV2::resizeEvent(QResizeEvent* event)
         scheduleScaling();
 
         saveViewportPos();
+        // FIT_FREE / FIT_ORIGINAL 只调整视图中心，也要通知最终几何
+        emit imageGeometryChanged();
     }
 }
 
@@ -2031,7 +2042,7 @@ QSizeF ImageViewerV2::displayedLogicalSize() const
 {
     // 统一无图契约：scaledRectR()/imageRectViewport() 在无源图时必须为空。
     if (mSourceImage.isNull())
-        return QSizeF();
+        return QSizeF(0, 0);
 
     if (mDisplayingScaled && !mDisplayImage.isNull()) {
         const qreal imageDpr = qMax<qreal>(0.0001, static_cast<qreal>(dpr));

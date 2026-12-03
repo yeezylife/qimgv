@@ -106,14 +106,17 @@ public slots:
 public:
     // 只被 ViewerWidget 和本类直接调用（仓库内没有字符串式 connect）：
     // 保持普通成员函数，将来改签名就不会静默断开连接。
-    // 静态图异步缩放结果：requestToken 用于丢弃快速切图/连续变焦后的过期结果
-    void setScaledImage(const QImage& newFrame, quint64 requestToken);
-    void setScaledImage(QImage&& newFrame, quint64 requestToken);
+    // 静态图异步缩放结果：requestToken 用于丢弃快速切图/连续变焦后的过期结果。
+    // 返回 true 表示帧已换入，false 表示过期/尺寸不匹配被丢弃。
+    bool setScaledImage(const QImage& newFrame, quint64 requestToken);
+    bool setScaledImage(QImage&& newFrame, quint64 requestToken);
 
 signals:
     void scalingRequested(QSize size, quint64 requestToken);
     // silent=true：非交互缩放（打开图片自动适配、窗口缩放等），供指示器决定是否闪动
     void scaleChanged(qreal scale, bool silent);
+    // 图像显示矩形（scaledRectR()）已更新：缩放、DPI、viewer resize、CPU 缩放完成等
+    void imageGeometryChanged();
     void sourceSizeChanged(QSize size);
     void imageAreaChanged(QRect rect);
     void draggedOut();

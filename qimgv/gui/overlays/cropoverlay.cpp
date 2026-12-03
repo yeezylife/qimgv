@@ -417,6 +417,11 @@ CursorAction CropOverlay::hoverTarget(const QPointF& pos) const {
 
 void CropOverlay::mousePressEvent(QMouseEvent *event) {
     if (event->button() == Qt::LeftButton) {
+        // 几何尚未就绪时不开始拖拽/选区，避免把锚点静默吸到图像原点
+        if (!imageToDrawScale().isValid()) {
+            event->accept();
+            return;
+        }
         moveStartPos = event->position();
         cursorAction = hoverTarget(moveStartPos);
         

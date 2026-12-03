@@ -46,6 +46,9 @@ inline bool sameFile(const QString &lhs, const QString &rhs)
 // 把路径规范到文件系统实际位置：存在的路径用 canonicalFilePath()；
 // 悬空目标的父目录优先 canonical，文件名保留。这样既处理大小写/8.3，
 // 也避免 "link/../x" 被词法折叠到错误位置。
+// 契约：存在目标一律返回 canonical 形式——resolvedSaveTargetPath() 和
+// DirectoryModel::saveFile() 会直接把返回值当缓存/模型查找键，不再二次
+// canonical；只有目标不存在时才退回规范化的父目录 + 文件名。
 // 注意：这是缓存/身份用的规范化；QSaveFile 实际传给 open() 的仍是调用方
 // 原始 destPath，不能拿本函数结果去覆盖保存路径。
 inline QString normalizedSaveTargetPath(const QString &path)
@@ -74,8 +77,9 @@ inline QString normalizedSaveTargetPath(const QString &path)
 // 与 Qt 6.12 QSaveFile::open() 同语义地解析最终写入路径：
 // 沿 symLinkTarget() 走最多 128 层；目标不存在也继续把路径设为 target
 // （悬空链接仍会写到目标路径）。链中间某层的 symLinkTarget() 为空时，
-// 返回最后解析到的路径；只有首层为空、或连续解析 128 次仍未结束
-// （循环/过深，Qt 对恰好 128 层的链同样如此）才回到原路径。
+// 返回最后解析到的路径；只有首层为空、或解析满 128 次（此时不再探测
+// 是否已到非链接目标——含 128 个链接的链即使最后一次已落到最终文件也
+// 回退，Qt 同此边界）才回到原路径（返回值仍会规范化）。
 // 返回值对存在的目标已是 canonical 形式，可直接用作缓存键。
 inline QString resolvedSaveTargetPath(const QString &path)
 {

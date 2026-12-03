@@ -340,14 +340,21 @@ bool DirectoryModel::saveFile(const QString &filePath, const QString &destPath) 
         // 无论覆盖旧文件还是另存为新文件，都要登记目标状态：insertFileEntry()
         // 之后 watcher 的 ADDED/rename 可能晚于异步 loadPath() 到达，不登记会
         // 让新文件刚解码进缓存就被当成外部修改再同步解码一次。
+        //
+        // 键统一在保存后取一次：目标可能到保存时才创建（此前 canonical 为空），
+        // 也可能在解析后被外部删除/改名；只有保存后的 canonical 才是 watcher
+        // 事件实际使用的键。同一结果也用于失效新建目标的旧缓存（canonical/8.3
+        // 长名键），省掉对 resolvedTargetPath 再做一次 canonicalFilePath()。
         const QFileInfo fi(targetPath);
-        if(fi.exists()) {
+        const QString postSaveTargetKey =
+            fi.exists() ? selfWriteKey(targetPath) : QString();
+
+        if(!postSaveTargetKey.isEmpty()) {
             const quint64 token = ++mSelfWriteSerial;
-            const QString key = selfWriteKey(targetPath);
-            mSelfWrittenPaths.insert(key,
+            mSelfWrittenPaths.insert(postSaveTargetKey,
                 {fi.size(), fi.lastModified().toMSecsSinceEpoch(), token});
-            QTimer::singleShot(kSelfWriteSuppressMs, this, [this, key, token]() {
-                auto it = mSelfWrittenPaths.find(key);
+            QTimer::singleShot(kSelfWriteSuppressMs, this, [this, postSaveTargetKey, token]() {
+                auto it = mSelfWrittenPaths.find(postSaveTargetKey);
                 if(it != mSelfWrittenPaths.end() && it->token == token)
                     mSelfWrittenPaths.erase(it);
             });
@@ -361,11 +368,6 @@ bool DirectoryModel::saveFile(const QString &filePath, const QString &destPath) 
             mSelfWrite = prevSelfWrite;
         });
 
-        // 保存前的 canonical 目标已由 resolvedTargetPath 覆盖；目标在保存前
-        // 不存在时，保存后才会出现 canonical/8.3 长名键，再补一次失效。
-        const QString postSaveCanonicalTarget =
-            QFileInfo(resolvedTargetPath).canonicalFilePath();
-
         if(sameTarget) {
             // replace：先刷新缓存字节计数（原图+编辑副本已合并），再刷新模型元数据。
             // 用模型里的 filePath（而不是可能为 8.3/不同大小写的 destPath）更新，
@@ -378,7 +380,7 @@ bool DirectoryModel::saveFile(const QString &filePath, const QString &destPath) 
             invalidateCache(targetPath);
             invalidateCache(destPath);
             invalidateCache(resolvedTargetPath);
-            invalidateCache(postSaveCanonicalTarget);
+            invalidateCache(postSaveTargetKey);
             ensureModelEntry(targetPath);
             ensureModelEntry(destPath);
             ensureModelEntry(resolvedTargetPath);
@@ -388,7 +390,7 @@ bool DirectoryModel::saveFile(const QString &filePath, const QString &destPath) 
             invalidateCache(targetPath);
             invalidateCache(destPath);
             invalidateCache(resolvedTargetPath);
-            invalidateCache(postSaveCanonicalTarget);
+            invalidateCache(postSaveTargetKey);
 
             ensureModelEntry(targetPath);
             ensureModelEntry(destPath);

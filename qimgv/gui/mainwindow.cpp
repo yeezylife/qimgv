@@ -68,7 +68,7 @@ void MW::setupUi() {
     floatingMessage = new FloatingMessageProxy(viewerWidget);
     
     connect(viewerWidget, &ViewerWidget::scalingRequested, this, &MW::scalingRequested);
-    // 缩放/DPI 变化会改变图像绘制矩形，裁剪遮罩需要同步几何
+    // 显示矩形变化（缩放/DPI/resize/平移/CPU 缩放帧）时同步裁剪遮罩几何
     connect(viewerWidget, &ViewerWidget::imageGeometryChanged, this, &MW::updateCropOverlayGeometry);
     connect(viewerWidget, &ViewerWidget::draggedOut, this, qOverload<>(&MW::draggedOut));
     connect(viewerWidget, &ViewerWidget::playbackFinished, this, &MW::playbackFinished);

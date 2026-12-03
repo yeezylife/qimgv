@@ -47,7 +47,7 @@ inline bool sameFile(const QString &lhs, const QString &rhs)
 // 悬空目标或 canonical 解析失败时，父目录优先 canonical，文件名保留。
 // 这样既处理大小写/8.3，也避免 "link/../x" 被词法折叠到错误位置。
 // 契约：canonical 解析成功时返回 canonical 形式；resolvedSaveTargetPath()
-// 会原样返回该结果，DirectoryModel::saveFile() 直接把它当模型/缓存键，
+// 返回的结果遵守同一契约，DirectoryModel::saveFile() 直接把它当模型/缓存键，
 // 不再二次 canonical（sameSaveTarget() 的身份比较除外）。目标不存在或
 // 解析失败时退回规范化的父目录 + 文件名（无目录部分或父目录不可解析时
 // 退回 absoluteFilePath()）。

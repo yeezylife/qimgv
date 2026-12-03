@@ -379,7 +379,8 @@ void DirectoryManager::readSettings() {
         if(dirEntryVec.size() > 1) {
             sortDirEntryListsIncremental();
             rebuildDirIndexMap();
-            emit sortingChanged();
+            // 不 emit sortingChanged()：排序模式并没有变化，Core/MW 会误弹
+            // “Sorting: By Name”提示。目录顺序已在本类内部更新。
         }
     }
 }

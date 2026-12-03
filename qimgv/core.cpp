@@ -818,9 +818,13 @@ void Core::onFileRemoved(const QString& filePath, int index) {
     updateInfoString();
 }
 
-void Core::onFileRenamed(const QString& fromPath, int /*indexFrom*/, const QString& /*toPath*/, int indexTo) {
+void Core::onFileRenamed(const QString& fromPath, int /*indexFrom*/, const QString& toPath, int indexTo) {
     editedImageCacheKeys.remove(fromPath);
-    if(state.currentFilePath == fromPath) {
+    editedImageCacheKeys.remove(toPath);
+    if(samePath(state.currentFilePath, fromPath)
+       || samePath(state.currentFilePath, toPath)) {
+        // 外部 rename 覆盖当前图时，DirectoryModel 已失效 toPath 缓存；
+        // 只监听 fromPath 会让视图停留在旧像素，必须按最终索引重载。
         loadFileIndex(indexTo, true, settings->usePreloader());
     }
 }
@@ -1128,7 +1132,7 @@ bool Core::saveFile(const QString &filePath) {
 }
 
 bool Core::saveFile(const QString &filePath, const QString &newPath) {
-    const bool sameTarget = sameFile(filePath, newPath);
+    const bool sameTarget = sameSaveTarget(newPath, filePath);
     if(!model->saveFile(filePath, newPath))
         return false;
 

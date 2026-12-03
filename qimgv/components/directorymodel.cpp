@@ -271,18 +271,20 @@ bool DirectoryModel::saveFile(const QString &filePath, const QString &destPath) 
     };
 
     // 目标可能是模型里已有文件的另一种拼写（大小写/8.3 短名/符号链接）。
-    // QSaveFile 会解析到链接目标再写入，所以这里也解析到最终目标，再映射到
-    // 模型实际路径，cache.take()/containsFile() 的精确键才不会 miss。
+    // QSaveFile 会解析到链接目标再写入（悬空链接也写到目标路径），所以这里
+    // 用同语义的 resolvedSaveTargetPath()，再映射到模型实际路径。
+    const QString resolvedTargetPath = resolvedSaveTargetPath(destPath);
+    QString lookupTarget = resolvedTargetPath;
+    const QString canonicalTarget = QFileInfo(resolvedTargetPath).canonicalFilePath();
+    if(!canonicalTarget.isEmpty())
+        lookupTarget = canonicalTarget;
+
     QString targetPath = destPath;
-    const QString canonicalTarget = QFileInfo(destPath).canonicalFilePath();
-    if(!canonicalTarget.isEmpty()) {
-        const int targetIndex = dirManager.indexOfFile(canonicalTarget);
+    if(!lookupTarget.isEmpty()) {
+        const int targetIndex = dirManager.indexOfFile(lookupTarget);
         if(targetIndex >= 0)
             targetPath = dirManager.filePathAt(targetIndex);
     }
-    // QSaveFile 实际写入的最终路径。即使它不属于当前目录模型，Cache 也可能
-    // 保留之前浏览其他目录时的旧条目，必须按真实路径失效。
-    const QString resolvedTargetPath = canonicalTarget.isEmpty() ? destPath : canonicalTarget;
 
     const auto invalidateCache = [&](const QString &path) {
         // 不能用 samePath 跳过：源路径和链接别名可能是同一文件的不同缓存键，
@@ -293,12 +295,40 @@ bool DirectoryModel::saveFile(const QString &filePath, const QString &destPath) 
             deferRelease(std::move(displaced));
     };
     const auto ensureModelEntry = [&](const QString &path) {
-        if(path.isEmpty() || path == filePath)
+        if(path.isEmpty())
             return;
-        if(dirManager.containsFile(path)) {
-            dirManager.updateFileEntry(path);
+
+        // 精确键失败时按 canonical / 平台路径规则回退，避免 Windows 大小写
+        // 或 8.3 拼写把同一个目录项插入两次。
+        int index = dirManager.indexOfFile(path);
+        if(index < 0) {
+            const QFileInfo pathInfo(path);
+            // 符号链接不要用 canonical 去匹配目标条目：链接本身若不在模型里，
+            // 应作为独立目录项插入，而不是把目标条目当链接更新。
+            if(!pathInfo.isSymLink()) {
+                const QString canonical = pathInfo.canonicalFilePath();
+                if(!canonical.isEmpty())
+                    index = dirManager.indexOfFile(canonical);
+            }
+            if(index < 0) {
+                const int count = static_cast<int>(dirManager.fileCount());
+                for(int i = 0; i < count; ++i) {
+                    if(samePath(dirManager.filePathAt(i), path)) {
+                        index = i;
+                        break;
+                    }
+                }
+            }
+        }
+        if(index >= 0) {
+            dirManager.updateFileEntry(dirManager.filePathAt(index));
             return;
         }
+
+        // 源路径的另一种拼写（大小写等）不需要再插一条；其他链接/真实目标
+        // 是独立目录项，可以插入。
+        if(samePath(path, filePath))
+            return;
         // 只把当前目录内的条目加进模型；真实目标在其他目录时不要污染列表。
         if(samePath(QFileInfo(path).absolutePath(), QFileInfo(filePath).absolutePath()))
             dirManager.insertFileEntry(path);
@@ -348,6 +378,7 @@ bool DirectoryModel::saveFile(const QString &filePath, const QString &destPath) 
             invalidateCache(resolvedTargetPath);
             ensureModelEntry(targetPath);
             ensureModelEntry(destPath);
+            ensureModelEntry(resolvedTargetPath);
         } else {
             // save to new path (save as)
             // 目标真实路径、模型路径、链接拼写都可能已有旧缓存；全部失效。
@@ -357,6 +388,7 @@ bool DirectoryModel::saveFile(const QString &filePath, const QString &destPath) 
 
             ensureModelEntry(targetPath);
             ensureModelEntry(destPath);
+            ensureModelEntry(resolvedTargetPath);
         }
         return true;
     }

@@ -156,17 +156,32 @@ int ImageStatic::getSaveQuality(QStringView ext) noexcept {
 }
 
 bool ImageStatic::save(QString destPath) {
-    // QSaveFile 会沿 symlink 写最终目标；扩展名/编码格式应以实际写入路径为准。
-    QString formatPath = destPath;
-    const QFileInfo destInfo(destPath);
-    if(destInfo.isSymLink()) {
-        const QString canonical = destInfo.canonicalFilePath();
-        if(!canonical.isEmpty())
-            formatPath = canonical;
-    }
+    // QSaveFile 会沿 symlink 写最终目标（悬空链接也写到目标路径）；
+    // 扩展名/编码格式应以实际写入路径为准。
+    const QString formatPath = resolvedSaveTargetPath(destPath);
     QString ext = QFileInfo(formatPath).suffix();
     if(ext.isEmpty())
-        ext = destInfo.suffix();
+        ext = QFileInfo(destPath).suffix();
+
+    // 目标后缀可能是 raw 等 QImageWriter 不支持的格式；回退到链接名后缀
+    // （若该后缀受支持）。否则保留原后缀，让 writer 给出明确错误。
+    const QList<QByteArray> supportedFormats = QImageWriter::supportedImageFormats();
+    const auto normalizedFormat = [](const QString &suffix) {
+        QByteArray format = suffix.toLower().toUtf8();
+        // Qt 的 JPEG handler 使用 "jpeg" 键；保存后缀仍保留用户选择的 "jpg"。
+        if(format == "jpg")
+            format = "jpeg";
+        return format;
+    };
+    const auto isSupported = [&supportedFormats, &normalizedFormat](const QString &suffix) {
+        return !suffix.isEmpty()
+               && supportedFormats.contains(normalizedFormat(suffix));
+    };
+    if(!isSupported(ext)) {
+        const QString fallbackExt = QFileInfo(destPath).suffix();
+        if(isSupported(fallbackExt))
+            ext = fallbackExt;
+    }
 
     const int quality = getSaveQuality(ext);
     // mPath 保留加载时的大小写/8.3 拼写，destPath 可能来自目录枚举；

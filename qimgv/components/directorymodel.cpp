@@ -272,16 +272,13 @@ bool DirectoryModel::saveFile(const QString &filePath, const QString &destPath) 
 
     // 目标可能是模型里已有文件的另一种拼写（大小写/8.3 短名/符号链接）。
     // QSaveFile 会解析到链接目标再写入（悬空链接也写到目标路径），所以这里
-    // 用同语义的 resolvedSaveTargetPath()，再映射到模型实际路径。
+    // 用同语义的 resolvedSaveTargetPath()；它对存在的目标已返回 canonical
+    // 形式，可直接作为模型查找键，再映射到模型实际路径。
     const QString resolvedTargetPath = resolvedSaveTargetPath(destPath);
-    QString lookupTarget = resolvedTargetPath;
-    const QString canonicalTarget = QFileInfo(resolvedTargetPath).canonicalFilePath();
-    if(!canonicalTarget.isEmpty())
-        lookupTarget = canonicalTarget;
 
     QString targetPath = destPath;
-    if(!lookupTarget.isEmpty()) {
-        const int targetIndex = dirManager.indexOfFile(lookupTarget);
+    if(!resolvedTargetPath.isEmpty()) {
+        const int targetIndex = dirManager.indexOfFile(resolvedTargetPath);
         if(targetIndex >= 0)
             targetPath = dirManager.filePathAt(targetIndex);
     }

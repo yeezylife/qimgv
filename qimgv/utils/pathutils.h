@@ -43,12 +43,36 @@ inline bool sameFile(const QString &lhs, const QString &rhs)
            && samePath(canonicalLhs, canonicalRhs);
 }
 
-// 保存目标身份：Qt 6.12 QSaveFile::open() 会沿 symLinkTarget() 解析符号链接，
-// 最终 rename 到链接目标而不是替换链接本身。因此这里可以直接按 canonical
-// 文件身份判等；同一 symlink 的不同拼写也会解析到同一目标。
-// 悬空/循环链接的 canonicalFilePath() 为空，会判为非同一目标并走另存为；
-// 这与 QSaveFile 退化为写链接路径本身的行为一致。
+// 与 Qt 6.12 QSaveFile::open() 同语义地解析最终写入路径：
+// 沿 symLinkTarget() 走最多 128 层；目标不存在也继续把路径设为 target
+// （悬空链接仍会写到目标路径），只有循环/空 target 才退回原路径。
+inline QString resolvedSaveTargetPath(const QString &path)
+{
+    QFileInfo info(path);
+    const QString original = info.absoluteFilePath();
+    if (!info.isSymLink())
+        return original;
+
+    int maxDepth = 128;
+    for (QString target; maxDepth; --maxDepth) {
+        target = info.symLinkTarget();
+        if (target.isEmpty())
+            break;
+        info.setFile(target);
+    }
+    return maxDepth > 0 ? info.absoluteFilePath() : original;
+}
+
+// 保存目标身份：QSaveFile 沿 symLinkTarget() 解析链接，最终 rename 到链接
+// 目标而不是替换链接本身；悬空链接也按目标路径处理。canonicalFilePath()
+// 对“目标不存在”和“循环链接”都返回空，不能用来替代上面的解析。
 inline bool sameSaveTarget(const QString &destPath, const QString &sourcePath)
 {
-    return sameFile(destPath, sourcePath);
+    const QString destTarget = resolvedSaveTargetPath(destPath);
+    const QString sourceTarget = resolvedSaveTargetPath(sourcePath);
+    if(destTarget.isEmpty() || sourceTarget.isEmpty())
+        return false;
+    if(samePath(destTarget, sourceTarget))
+        return true;
+    return sameFile(destTarget, sourceTarget);
 }

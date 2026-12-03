@@ -44,11 +44,13 @@ inline bool sameFile(const QString &lhs, const QString &rhs)
 }
 
 // 把路径规范到文件系统实际位置：存在的路径用 canonicalFilePath()；
-// 悬空目标的父目录优先 canonical，文件名保留。这样既处理大小写/8.3，
-// 也避免 "link/../x" 被词法折叠到错误位置。
-// 契约：存在目标一律返回 canonical 形式——resolvedSaveTargetPath() 和
-// DirectoryModel::saveFile() 会直接把返回值当缓存/模型查找键，不再二次
-// canonical；只有目标不存在时才退回规范化的父目录 + 文件名。
+// 悬空目标或 canonical 解析失败时，父目录优先 canonical，文件名保留。
+// 这样既处理大小写/8.3，也避免 "link/../x" 被词法折叠到错误位置。
+// 契约：canonical 解析成功时返回 canonical 形式；resolvedSaveTargetPath()
+// 会原样返回该结果，DirectoryModel::saveFile() 直接把它当模型/缓存键，
+// 不再二次 canonical（sameSaveTarget() 的身份比较除外）。目标不存在或
+// 解析失败时退回规范化的父目录 + 文件名（无目录部分或父目录不可解析时
+// 退回 absoluteFilePath()）。
 // 注意：这是缓存/身份用的规范化；QSaveFile 实际传给 open() 的仍是调用方
 // 原始 destPath，不能拿本函数结果去覆盖保存路径。
 inline QString normalizedSaveTargetPath(const QString &path)
@@ -80,7 +82,7 @@ inline QString normalizedSaveTargetPath(const QString &path)
 // 返回最后解析到的路径；只有首层为空、或解析满 128 次（此时不再探测
 // 是否已到非链接目标——含 128 个链接的链即使最后一次已落到最终文件也
 // 回退，Qt 同此边界）才回到原路径（返回值仍会规范化）。
-// 返回值对存在的目标已是 canonical 形式，可直接用作缓存键。
+// 返回值的规范化契约与 normalizedSaveTargetPath() 相同，见上。
 inline QString resolvedSaveTargetPath(const QString &path)
 {
     if (path.isEmpty())

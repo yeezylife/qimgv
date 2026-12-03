@@ -13,9 +13,16 @@ constexpr int kSelfWriteSuppressMs = 2000;
 
 // watcher 事件路径和保存对话框路径可能大小写/8.3 拼写不同；用 canonical
 // 路径做标记键（文件不存在时退回 cleanPath），避免因此漏抑制。
+// 已持有 QFileInfo 时复用它，避免重复构造，并让键与 size/mtime 取自同一对象。
+QString selfWriteKey(const QFileInfo &info) {
+    QString canonical = info.canonicalFilePath();
+    if(!canonical.isEmpty())
+        return canonical;
+    return QDir::cleanPath(info.filePath());
+}
+
 QString selfWriteKey(const QString &path) {
-    const QString canonical = QFileInfo(path).canonicalFilePath();
-    return canonical.isEmpty() ? QDir::cleanPath(path) : canonical;
+    return selfWriteKey(QFileInfo(path));
 }
 } // namespace
 
@@ -272,8 +279,8 @@ bool DirectoryModel::saveFile(const QString &filePath, const QString &destPath) 
 
     // 目标可能是模型里已有文件的另一种拼写（大小写/8.3 短名/符号链接）。
     // QSaveFile 会解析到链接目标再写入（悬空链接也写到目标路径），所以这里
-    // 用同语义的 resolvedSaveTargetPath()；它对存在的目标已返回 canonical
-    // 形式，可直接作为模型查找键，再映射到模型实际路径。
+    // 用同语义的 resolvedSaveTargetPath()；canonical 解析成功时它返回
+    // canonical 形式，可直接作为模型查找键，再映射到模型实际路径。
     const QString resolvedTargetPath = resolvedSaveTargetPath(destPath);
 
     QString targetPath = destPath;
@@ -341,13 +348,15 @@ bool DirectoryModel::saveFile(const QString &filePath, const QString &destPath) 
         // 之后 watcher 的 ADDED/rename 可能晚于异步 loadPath() 到达，不登记会
         // 让新文件刚解码进缓存就被当成外部修改再同步解码一次。
         //
-        // 键统一在保存后取一次：目标可能到保存时才创建（此前 canonical 为空），
-        // 也可能在解析后被外部删除/改名；只有保存后的 canonical 才是 watcher
-        // 事件实际使用的键。同一结果也用于失效新建目标的旧缓存（canonical/8.3
-        // 长名键），省掉对 resolvedTargetPath 再做一次 canonicalFilePath()。
+        // 键统一在保存后取一次：目标可能到保存时才创建（此前目标不存在，
+        // 对它调用 canonicalFilePath() 为空），也可能在解析后被外部删除/改名。
+        // 保存后的 selfWriteKey(fi)（正常为 canonical）才是 watcher 事件
+        // 实际使用的键；目标存在时它也与 canonical(resolvedTargetPath)
+        // 指向同一文件，可直接用于失效旧缓存（canonical/8.3 长名键），
+        // 省掉对 resolvedTargetPath 再做一次 canonicalFilePath()。
         const QFileInfo fi(targetPath);
         const QString postSaveTargetKey =
-            fi.exists() ? selfWriteKey(targetPath) : QString();
+            fi.exists() ? selfWriteKey(fi) : QString();
 
         if(!postSaveTargetKey.isEmpty()) {
             const quint64 token = ++mSelfWriteSerial;
@@ -380,6 +389,8 @@ bool DirectoryModel::saveFile(const QString &filePath, const QString &destPath) 
             invalidateCache(targetPath);
             invalidateCache(destPath);
             invalidateCache(resolvedTargetPath);
+            // 目标已存在时 postSaveTargetKey 与 resolvedTargetPath 相同，这里是
+            // 幂等重复；保留以防保存前 canonical 解析失败、保存后才成功。
             invalidateCache(postSaveTargetKey);
             ensureModelEntry(targetPath);
             ensureModelEntry(destPath);
@@ -387,6 +398,8 @@ bool DirectoryModel::saveFile(const QString &filePath, const QString &destPath) 
         } else {
             // save to new path (save as)
             // 目标真实路径、模型路径、链接拼写都可能已有旧缓存；全部失效。
+            // postSaveTargetKey 补上保存后才出现的 canonical/8.3 长名键
+            // （目标此前不存在时 resolvedTargetPath 只有父目录是 canonical）。
             invalidateCache(targetPath);
             invalidateCache(destPath);
             invalidateCache(resolvedTargetPath);

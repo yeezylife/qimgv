@@ -261,21 +261,27 @@ bool DirectoryModel::saveFile(const QString &filePath, const QString &destPath) 
     if(!img)
         return false;
 
-    // 目标可能是模型里已有文件的另一种拼写（大小写/8.3 短名）。先解析到
+    // 大对象不要在保存调用栈里同步销毁；下一轮事件循环释放。
+    const auto deferRelease = [this](std::shared_ptr<Image> oldImage) {
+        if(!oldImage)
+            return;
+        QTimer::singleShot(0, this, [deferredImage = std::move(oldImage)]() mutable {
+            deferredImage.reset();
+        });
+    };
+
+    // 目标可能是模型里已有文件的另一种拼写（大小写/8.3 短名/符号链接）。
+    // QSaveFile 会解析到链接目标再写入，所以这里也解析到最终目标，再映射到
     // 模型实际路径，cache.take()/containsFile() 的精确键才不会 miss。
-    // 符号链接目标例外：QSaveFile 会替换链接本身，不能把它解析成链接目标。
     QString targetPath = destPath;
-    const QFileInfo destInfo(destPath);
-    if(!destInfo.isSymLink()) {
-        const QString canonicalTarget = destInfo.canonicalFilePath();
-        if(!canonicalTarget.isEmpty()) {
-            const int targetIndex = dirManager.indexOfFile(canonicalTarget);
-            if(targetIndex >= 0)
-                targetPath = dirManager.filePathAt(targetIndex);
-        }
+    const QString canonicalTarget = QFileInfo(destPath).canonicalFilePath();
+    if(!canonicalTarget.isEmpty()) {
+        const int targetIndex = dirManager.indexOfFile(canonicalTarget);
+        if(targetIndex >= 0)
+            targetPath = dirManager.filePathAt(targetIndex);
     }
 
-    // 同路径保存，或另存为覆盖了模型里已有文件：保存成功后登记目标文件状态。
+    // 保存成功后无条件登记目标文件状态（覆盖已有文件或另存为新文件都登记）。
     // watcher 的异步事件只有在 size+mtime 仍与本次写入一致时才抑制；
     // 外部修改会因状态不符而正常重载。
     const bool sameTarget = sameSaveTarget(targetPath, filePath);
@@ -311,17 +317,28 @@ bool DirectoryModel::saveFile(const QString &filePath, const QString &destPath) 
             // 否则 containsFile() 精确查找会 miss，FSEntry 元数据保持旧值。
             cache.insert(filePath, img);
             dirManager.updateFileEntry(filePath);
+
+            // 源/目标路径可能是符号链接的不同拼写，QSaveFile 实际写入的是
+            // targetPath；目标模型条目/Cache 可能还是覆盖前像素，必须失效。
+            if(!samePath(targetPath, filePath)) {
+                if(auto displaced = cache.take(targetPath))
+                    deferRelease(std::move(displaced));
+                dirManager.updateFileEntry(targetPath);
+            }
+            // 目标路径本身若是另一个指向同一文件的链接，其目录项缓存也要失效。
+            if(!samePath(destPath, filePath) && !samePath(destPath, targetPath)) {
+                if(auto displaced = cache.take(destPath))
+                    deferRelease(std::move(displaced));
+                dirManager.updateFileEntry(destPath);
+            }
         } else {
             // save to new path (save as)
             // 目标路径可能已有另一份缓存像素（甚至来自已切换走的旧目录）：
             // 必须在随后 loadPath() 之前失效，否则会显示覆盖前的图。
             // take() 把大对象移出 Cache，并在下一轮事件循环释放，避免在保存
             // 调用栈里同步销毁整张超大图。
-            if(auto displaced = cache.take(targetPath)) {
-                QTimer::singleShot(0, this, [oldImage = std::move(displaced)]() mutable {
-                    oldImage.reset();
-                });
-            }
+            if(auto displaced = cache.take(targetPath))
+                deferRelease(std::move(displaced));
 
             // only manage files in the same directory
             QFileInfo fiSrc(filePath);

@@ -457,12 +457,10 @@ void MW::dropEvent(QDropEvent *event) {
 }
 
 void MW::resizeEvent(QResizeEvent *event) {
+    // QLayout 在控件收到 resizeEvent 前已同步子控件几何，viewer 也会通过
+    // imageGeometryChanged 主动通知；这里直接取最终几何兜底即可。
     FloatingWidgetContainer::resizeEvent(event);
-    if(activeSidePanel == SIDEPANEL_CROP) {
-        // 子控件布局和 viewer 的 resize/fit 在本次事件返回后才稳定；延后一轮
-        // 再取 imageDrawRect，否则这里读到的是 viewer 的旧尺寸。
-        QTimer::singleShot(0, this, &MW::updateCropOverlayGeometry);
-    }
+    updateCropOverlayGeometry();
 }
 
 void MW::showDefault() {

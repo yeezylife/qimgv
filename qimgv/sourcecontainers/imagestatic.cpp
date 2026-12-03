@@ -156,7 +156,18 @@ int ImageStatic::getSaveQuality(QStringView ext) noexcept {
 }
 
 bool ImageStatic::save(QString destPath) {
-    const QString ext = QFileInfo(destPath).suffix();
+    // QSaveFile 会沿 symlink 写最终目标；扩展名/编码格式应以实际写入路径为准。
+    QString formatPath = destPath;
+    const QFileInfo destInfo(destPath);
+    if(destInfo.isSymLink()) {
+        const QString canonical = destInfo.canonicalFilePath();
+        if(!canonical.isEmpty())
+            formatPath = canonical;
+    }
+    QString ext = QFileInfo(formatPath).suffix();
+    if(ext.isEmpty())
+        ext = destInfo.suffix();
+
     const int quality = getSaveQuality(ext);
     // mPath 保留加载时的大小写/8.3 拼写，destPath 可能来自目录枚举；
     // 必须用 sameSaveTarget（底层 sameFile canonical 判等），而不是 QString

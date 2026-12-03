@@ -57,7 +57,7 @@ inline QString normalizedSaveTargetPath(const QString &path)
         return QString();
 
     const QFileInfo info(path);
-    const QString canonical = info.canonicalFilePath();
+    QString canonical = info.canonicalFilePath();
     if (!canonical.isEmpty())
         return canonical;
 

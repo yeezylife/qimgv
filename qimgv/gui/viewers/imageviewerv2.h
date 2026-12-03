@@ -51,7 +51,7 @@ public:
     ~ImageViewerV2() override;
 
     ImageFitMode fitMode() const;
-    QRect scaledRectR() const;
+    QRectF scaledRectR() const;
     float currentScale() const;
     QSize sourceSize() const;
     bool isDisplaying() const;

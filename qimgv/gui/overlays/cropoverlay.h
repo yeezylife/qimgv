@@ -26,7 +26,7 @@ class CropOverlay : public FloatingWidget
 public:
     explicit CropOverlay(FloatingWidgetContainer *parent = nullptr);
     
-    void setImageDrawRect(const QRect& rect);
+    void setImageDrawRect(const QRectF& rect);
     void setImageRealSize(const QSize& sz);
     void setImageScale(float s);
     void clearSelection();

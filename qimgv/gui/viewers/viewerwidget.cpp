@@ -63,10 +63,10 @@ ViewerWidget::ViewerWidget(QWidget *parent)
     readSettings();
 }
 
-QRect ViewerWidget::imageRect() {
+QRectF ViewerWidget::imageRect() {
     if(imageViewer && currentWidget == IMAGEVIEWER)
         return imageViewer->scaledRectR();
-    return QRect(0,0,0,0);
+    return QRectF();
 }
 
 float ViewerWidget::currentScale() {

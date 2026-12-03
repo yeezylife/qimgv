@@ -23,7 +23,7 @@ class ViewerWidget : public FloatingWidgetContainer
     Q_OBJECT
 public:
     explicit ViewerWidget(QWidget *parent = nullptr);
-    QRect imageRect();
+    QRectF imageRect();
     float currentScale();
     QSize sourceSize();
 

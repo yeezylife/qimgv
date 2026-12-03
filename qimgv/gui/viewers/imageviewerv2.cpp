@@ -1950,7 +1950,7 @@ void ImageViewerV2::handleTrackpadScroll(QWheelEvent* event)
 
 void ImageViewerV2::handleMouseWheelScroll(QWheelEvent* event)
 {
-    QRect imgRect = scaledRectR();
+    const QRectF imgRect = scaledRectR();
     int delta = event->angleDelta().y();
 
     if ((delta < 0 && imgRect.bottom() > height() + 2) ||
@@ -2134,15 +2134,14 @@ QSize ImageViewerV2::scaledSizeR() const
                  qRound(static_cast<float>(mSourceImage.height()) * s));
 }
 
-QRect ImageViewerV2::scaledRectR() const
+QRectF ImageViewerV2::scaledRectR() const
 {
     if (mSourceImage.isNull())
-        return QRect();
+        return QRectF();
 
-    // 图像按浮点矩形绘制，取整必须向外（floor 左上 / ceil 右下）。
-    // 用 toPoint() 四舍五入会把小数左边界推到右侧，竖图适配高度后裁剪遮罩
-    // 就会在左侧漏出一条 1px 的未覆盖条。
-    return imageRectViewport().toAlignedRect();
+    // 返回与绘制完全一致的浮点矩形，几何消费方（如裁剪遮罩）需要
+    // 整数像素时再自行向外取整，避免在这里提前取整引入子像素误差。
+    return imageRectViewport();
 }
 
 QSize ImageViewerV2::sourceSize() const

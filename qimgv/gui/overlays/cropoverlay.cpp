@@ -20,7 +20,7 @@ void CropOverlay::setImageRealSize(const QSize& sz) {
     clearSelection();
 }
 
-void CropOverlay::setImageDrawRect(const QRect& rect) {
+void CropOverlay::setImageDrawRect(const QRectF& rect) {
     imageDrawRect = rect;
     updateSelectionDrawRect();
 }
@@ -89,16 +89,21 @@ void CropOverlay::paintEvent(QPaintEvent *) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, false);
 
+    // imageDrawRect 是绘制用的浮点矩形，遮罩按整数像素填充必须向外取整
+    // （floor 左上 / ceil 右下）；否则小数边界处会漏出未覆盖的细条，
+    // 竖图适配高度时左侧最常见。
+    const QRect maskRect = imageDrawRect.toAlignedRect();
+
     if (!hasSelection()) {
-        p.fillRect(imageDrawRect, brushInactiveTint);
+        p.fillRect(maskRect, brushInactiveTint);
         return;
     }
 
     // 优化5：使用QRegion合并填充外部区域
-    QRegion outside(imageDrawRect.toRect());
+    QRegion outside(maskRect);
     QRegion inside(selectionDrawRect.toRect());
     p.setClipRegion(outside.subtracted(inside));
-    p.fillRect(imageDrawRect, brushInactiveTint);
+    p.fillRect(maskRect, brushInactiveTint);
     p.setClipping(false);
 
     p.setPen(selectionOutlinePen);

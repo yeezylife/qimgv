@@ -24,7 +24,6 @@ class ViewerWidget : public FloatingWidgetContainer
 public:
     explicit ViewerWidget(QWidget *parent = nullptr);
     QRectF imageRect();
-    float currentScale();
     QSize sourceSize();
 
     void setInteractionEnabled(bool mode);
@@ -71,6 +70,8 @@ private slots:
 
 signals:
     void scalingRequested(QSize, quint64);
+    // 图像显示矩形可能变化（缩放/DPI/CPU 缩放完成），供裁剪遮罩刷新几何
+    void imageGeometryChanged();
     void zoomIn();
     void zoomOut();
     void zoomInCursor();

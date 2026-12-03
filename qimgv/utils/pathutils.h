@@ -74,7 +74,9 @@ inline QString normalizedSaveTargetPath(const QString &path)
 // 与 Qt 6.12 QSaveFile::open() 同语义地解析最终写入路径：
 // 沿 symLinkTarget() 走最多 128 层；目标不存在也继续把路径设为 target
 // （悬空链接仍会写到目标路径）。链中间某层的 symLinkTarget() 为空时，
-// 返回最后解析到的路径；只有首层为空或 128 层循环才回到原路径。
+// 返回最后解析到的路径；只有首层为空、或连续解析 128 次仍未结束
+// （循环/过深，Qt 对恰好 128 层的链同样如此）才回到原路径。
+// 返回值对存在的目标已是 canonical 形式，可直接用作缓存键。
 inline QString resolvedSaveTargetPath(const QString &path)
 {
     if (path.isEmpty())

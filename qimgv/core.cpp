@@ -407,23 +407,36 @@ bool Core::reanchorCurrentPath() {
     return true;
 }
 
-// 扫描快照漏掉当前图后的统一补偿。alreadyAnchored 表示调用方刚做过
-// reanchorCurrentPath()，否则这里补做。返回 false 表示当前图仍不在模型里：
-// 标记继续保留，等待 watcher 在重放之外补发 ADD。
-bool Core::refreshScanMissedCurrentFile(bool alreadyAnchored) {
-    if(scanMissedCurrentPath.isEmpty())
-        return true;
-
-    // 标记记录的是扫描前的当前路径；显式加载/另存后当前图已切换，标记不再适用。
-    // sameFile 处理大小写/8.3/符号链接；文件暂时缺席时退回词法比较。
-    if(!sameFile(scanMissedCurrentPath, state.currentFilePath)
-       && !samePath(scanMissedCurrentPath, state.currentFilePath)) {
-        scanMissedCurrentPath.clear();
+// 扫描列表变化后的统一重锚入口：没有标记时只做幂等重锚；当前图正是扫描
+// 快照漏掉的那张时，锚定后强制重解码，仍锚不上则保留标记返回 false。
+bool Core::refreshCurrentPathAfterScan(const QString &restoredPath) {
+    if(scanMissedCurrentPath.isEmpty()) {
+        reanchorCurrentPath();
         return true;
     }
 
-    if(!alreadyAnchored && !reanchorCurrentPath())
+    // 当前路径为空 = 上次确认文件缺席后已关闭显示。watcher 的 ADD 把恢复目标
+    // 带回来时，让它重新成为当前图，再走同一套锚定/重解码。恢复用 ADD 的
+    // 模型拼写（exact 命中），避免在 POSIX 上依赖标记与模型键的词法一致。
+    const bool awaitingRestore = state.currentFilePath.isEmpty();
+    if(awaitingRestore) {
+        state.currentFilePath = restoredPath.isEmpty() ? scanMissedCurrentPath : restoredPath;
+    } else if(!samePath(scanMissedCurrentPath, state.currentFilePath)
+              && !sameFile(scanMissedCurrentPath, state.currentFilePath)) {
+        // 标记记录的是扫描前的当前路径；显式加载/另存后当前图已切换，标记不再
+        // 适用。这里仍要按普通重锚处理新的当前图。
+        scanMissedCurrentPath.clear();
+        reanchorCurrentPath();
+        return true;
+    }
+
+    if(!reanchorCurrentPath()) {
+        // 目标还没回到模型：保留标记等待下一次 ADD。恢复中的路径不能留下
+        // 指向模型外条目的“幽灵当前图”，否则导航/保存都会落到不存在的文件。
+        if(awaitingRestore)
+            state.currentFilePath.clear();
         return false;
+    }
 
     // 重放中的 ADD/MODIFY 看不到旧拼写上的缓存与 pending，直接改键会把替换前
     // 的像素搬到模型键；丢掉旧对象重新解码，保证显示与磁盘一致。
@@ -432,9 +445,48 @@ bool Core::refreshScanMissedCurrentFile(bool alreadyAnchored) {
     return true;
 }
 
+// 关闭当前显示并清空其状态；返回关闭前是否有活动图。以文件启动时 main.cpp
+// 只靠 firstImageReady 显示窗口，调用方据此保证“首图失败也要显示窗口”。
+bool Core::closeCurrentImage() {
+    const bool hadActiveImage = state.hasActiveImage;
+    mw->closeImage();
+    state.hasActiveImage = false;
+    state.isEdited = false;
+    mw->hideSaveOverlay();
+    state.currentImg.reset();
+    state.currentImageKey.clear();
+    return hadActiveImage;
+}
+
+// 扫描快照漏掉当前图、重放和补插都没把它带回模型，且磁盘上已经不存在：
+// 撤掉旧显示。恢复目标留在 scanMissedCurrentPath，之后的 ADD 仍能把它带回。
+void Core::closeScanMissedCurrentImage() {
+    const QString missedPath = state.currentFilePath;
+    // 已关闭、只等 watcher ADD 恢复：没有旧显示需要撤，保留标记即可。
+    if(missedPath.isEmpty())
+        return;
+
+    model->unload(missedPath);
+    editedImageCacheKeys.remove(missedPath);
+
+    // 显示已撤掉，幻灯片没有可推进的图片：停掉，避免计时器停在空视图。
+    stopSlideshow();
+    const bool hadActiveImage = closeCurrentImage();
+
+    // 模型里没有这条路径：继续把它当当前图会让导航/保存指向幽灵条目。
+    // 恢复只依赖标记；目录暂时为空也保留它，批量 ADD 时仍能精确恢复目标。
+    state.currentFilePath.clear();
+    if(!hadActiveImage)
+        emit firstImageReady();
+}
+
 // 扫描结果替换列表后、扫描期间缓冲的 watcher 事件重放前：先把当前图锚到
 // 枚举路径，否则重放的大小写/8.3 事件命中不了缓存键和 pending 解码。
 void Core::onModelListRebuilt() {
+    // 上次确认文件缺席后显示已关闭，当前路径为空：恢复目标只存在于标记里，
+    // 这次扫描重建也可能把它带回模型，不能先清掉。
+    const QString awaitingRestorePath = state.currentFilePath.isEmpty()
+                                        ? scanMissedCurrentPath : QString();
     scanMissedCurrentPath.clear();
     if(reanchorCurrentPath())
         return;
@@ -443,7 +495,8 @@ void Core::onModelListRebuilt() {
     // 重放按模型拼写处理修改/替换，看不到仍挂在用户拼写上的缓存与 pending，
     // 直接重锚会把替换前的像素搬到模型键。记下这条路径，loaded 后重新锚定并
     // 强制重解码；重放仍未补回时保留标记，交给后续 ADD 或下一次导航。
-    scanMissedCurrentPath = state.currentFilePath;
+    scanMissedCurrentPath = state.currentFilePath.isEmpty()
+                            ? awaitingRestorePath : state.currentFilePath;
 }
 
 void Core::onModelLoaded() {
@@ -456,27 +509,26 @@ void Core::onModelLoaded() {
 
     // watcher 事件重放可能新增/改名当前条目（例如扫描快照漏掉的原子替换）：
     // scanApplied 的预重锚看不到这些变化，loaded 后补一次。
-    const bool anchored = reanchorCurrentPath();
-    if(!refreshScanMissedCurrentFile(anchored)
-       && !QFileInfo::exists(state.currentFilePath)) {
-        // 扫描快照漏掉了当前图，重放也没把它带回来：磁盘上确实已删除。
-        // 对快照外的条目，重放产生的 REMOVE 会被丢弃，这里主动撤掉旧显示；
-        // 保留路径与标记，非原子替换随后补发 ADD 时还能恢复。
-        model->unload(state.currentFilePath);
-        editedImageCacheKeys.remove(state.currentFilePath);
-        mw->closeImage();
-        state.hasActiveImage = false;
-        state.isEdited = false;
-        mw->hideSaveOverlay();
-        state.currentImg.reset();
-        state.currentImageKey.clear();
-        if(model->isEmpty()) {
-            state.currentFilePath.clear();
-            scanMissedCurrentPath.clear();
-        }
+    if(!refreshCurrentPathAfterScan()) {
+        // 恢复失败时 refreshCurrentPathAfterScan() 会清空当前路径，用标记兜底。
+        const QString missedPath = state.currentFilePath.isEmpty()
+                                   ? scanMissedCurrentPath : state.currentFilePath;
+        // 文件可能仍在磁盘上，只是扫描快照没枚举到（扫描与创建/替换的时序
+        // 竞态）：插回模型。insertFile 内部的 stat/后缀校验会拒绝已消失的
+        // 文件；成功时同步发出的 fileAdded 会走 onFileAdded 的同一补偿入口，
+        // 完成重锚和按磁盘内容的强制重解码，之后 watcher 的删除/修改事件也
+        // 能按模型键命中它，而不是像快照外条目那样被丢弃。
+        if(!missedPath.isEmpty())
+            model->insertFile(missedPath);
+
+        // 插入成功时上面的 fileAdded 已清掉标记；标记仍在说明文件确实已消失
+        // （或已无法重新插入）。对快照外的条目，重放产生的 REMOVE 会被丢弃，
+        // 必须在这里撤掉旧显示；标记保留，非原子替换随后补发 ADD 时还能恢复。
+        if(!scanMissedCurrentPath.isEmpty())
+            closeScanMissedCurrentImage();
     }
 
-    // 当前图已由 reanchorCurrentPath() 锚到枚举路径。
+    // 当前图已由 refreshCurrentPathAfterScan() 锚到枚举路径。
     // 首次打开时扫描尚未完成，loadFileIndex() 看到的邻图为空，这里补一次
     // 预加载；loader 按路径去重，重扫/排序不会重复提交任务。
     if(!state.currentFilePath.isEmpty() && settings->usePreloader()
@@ -910,13 +962,12 @@ void Core::onFileRemoved(const QString& filePath, int index) {
     editedImageCacheKeys.remove(filePath);
     if(model->isEmpty()) {
         stopSlideshow();
-        mw->closeImage();
-        state.hasActiveImage = false;
-        state.isEdited = false;
-        mw->hideSaveOverlay();
+        const bool hadActiveImage = closeCurrentImage();
         state.currentFilePath = "";
-        state.currentImg.reset();
-        state.currentImageKey.clear();
+        // ⭐ 首图在显示前被删除时也要显示窗口：main.cpp 只在 firstImageReady
+        // 里 showGui，删掉最后一个文件同样不能再等 imageReady。
+        if(!hadActiveImage)
+            emit firstImageReady();
     }
     if(samePath(state.currentFilePath, filePath)) {
         const bool preload = settings->usePreloader();
@@ -939,12 +990,13 @@ void Core::onFileRenamed(const QString& fromPath, int /*indexFrom*/, const QStri
 }
 
 void Core::onFileAdded(const QString& filePath) {
-    Q_UNUSED(filePath)
-
     // watcher 的 ADD 可能晚于扫描重放（慢速非原子替换等）：这时没有
     // onModelLoaded 兜底，补一次重锚+重解码，否则旧像素会一直占着当前键。
-    if(!scanMissedCurrentPath.isEmpty())
-        refreshScanMissedCurrentFile(false);
+    // 只处理等待恢复那条路径：批量新增时无关文件不应每次都触发 O(n) 重锚。
+    if(!scanMissedCurrentPath.isEmpty()
+       && (samePath(filePath, scanMissedCurrentPath)
+           || sameFile(filePath, scanMissedCurrentPath)))
+        refreshCurrentPathAfterScan(filePath);
 
     updateInfoString();
     // ⭐ 与首图/幻灯片一致：异步解码，避免在 GUI 线程同步读盘。
@@ -1800,15 +1852,9 @@ void Core::jumpToLast() {
 void Core::onLoadFailed(const QString &path) {
     mw->showMessage(tr("Load failed: ") + path);
     if(isCurrentFile(path)) {
-        const bool hadActiveImage = state.hasActiveImage;
-        mw->closeImage();
-        state.hasActiveImage = false;
-        state.isEdited = false;
-        mw->hideSaveOverlay();
         // 失败路径没有可用像素：清掉当前显示引用，避免后续像素操作把已关闭的
         // 旧图重新写回缓存/视图。
-        state.currentImg.reset();
-        state.currentImageKey.clear();
+        const bool hadActiveImage = closeCurrentImage();
         // ⭐ 首图加载失败也要显示窗口：main.cpp 只在 firstImageReady 里 showGui
         if(!hadActiveImage)
             emit firstImageReady();

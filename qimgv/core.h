@@ -93,9 +93,15 @@ private:
     bool setDirectory(const QString& path);
     // 把当前图从用户拼写锚到模型枚举路径；true = 当前图已在模型里。
     bool reanchorCurrentPath();
-    // 扫描快照漏掉当前图后的补偿：能锚定就强制重解码，仍缺席则保留标记。
-    // alreadyAnchored 表示调用方刚调用过 reanchorCurrentPath()。
-    bool refreshScanMissedCurrentFile(bool alreadyAnchored);
+    // 扫描列表变化后的统一重锚入口：无标记时只做幂等重锚；当前图正是扫描
+    // 快照漏掉的那张时，锚定后强制重解码，仍锚不上则保留标记返回 false。
+    // restoredPath 是 watcher ADD 实际带回来的模型路径，恢复时优先用它。
+    bool refreshCurrentPathAfterScan(const QString &restoredPath = QString());
+    // 关闭当前显示并清空其状态；返回关闭前是否有活动图（决定是否补发
+    // firstImageReady，保证以文件启动时窗口一定会显示）。
+    bool closeCurrentImage();
+    // 扫描快照漏掉当前图且已确认磁盘上消失：撤掉旧显示，保留恢复标记。
+    void closeScanMissedCurrentImage();
 
     QMimeData *getMimeDataForImage(const std::shared_ptr<Image>& img, MimeDataTarget target);
     QTranslator *translator = nullptr;
@@ -107,8 +113,9 @@ private:
     // currentSelection() 复用单元素列表，避免每次调用分配
     QList<QString> mCurrentSelection;
     // 扫描快照里缺当前图时的用户拼写。重放按模型拼写处理修改/替换，看不到
-    // 旧键上的缓存与 pending：若重放中或之后才回到模型，必须重新锚定并重解码；
-    // 锚定前一直保留，供 watcher 重放之外的 ADD 补做。
+    // 旧键上的缓存与 pending：若重放中或之后才回到模型，必须重新锚定并重解码。
+    // 确认文件已消失时会关闭显示但保留此标记，watcher 补发 ADD 时按它恢复；
+    // 此时 currentFilePath 为空，标记是唯一的恢复目标。
     QString scanMissedCurrentPath;
     // setupFullUi 与版本检查只调度一次
     bool fullUiInitialized = false;

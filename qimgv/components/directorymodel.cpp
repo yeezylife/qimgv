@@ -37,7 +37,8 @@ DirectoryModel::DirectoryModel(QObject *parent)
     connect(&dirManager, &DirectoryManager::loaded, this, &DirectoryModel::loaded);
     connect(&dirManager, &DirectoryManager::sortingChanged, this, &DirectoryModel::onSortingChanged);
     connect(&loader, &Loader::loadFinished, this, &DirectoryModel::onImageReady);
-    connect(&loader, &Loader::loadFailed, this, &DirectoryModel::loadFailed);
+    connect(&loader, &Loader::loadFailed, this, &DirectoryModel::onLoadFailed);
+    connect(&loader, &Loader::loadCancelled, this, &DirectoryModel::onLoadCancelled);
 }
 
 DirectoryModel::~DirectoryModel() {
@@ -223,21 +224,34 @@ void DirectoryModel::moveFileTo(const QString &srcFile, const QString &destDirPa
 
 // -----------------------------------------------------------------------------
 bool DirectoryModel::setDirectory(const QString &path) {
-    return dirManager.setDirectory(path);
+    const bool changing = !samePath(dirManager.directoryPath(), path);
+    const bool ok = dirManager.setDirectory(path);
+    // 旧目录在途的解码不能落进新目录的缓存/视图；空路径 = 关闭目录，一并清空
+    if(changing && (ok || path.isEmpty()))
+        mPendingLoads.clear();
+    return ok;
 }
 
 void DirectoryModel::unload(int index) {
-    QString filePath = this->filePathAt(index);
-    cache.remove(filePath);
+    unload(filePathAt(index));
 }
 
 void DirectoryModel::unload(const QString &filePath) {
+    mPendingLoads.remove(filePath);
     cache.remove(filePath);
 }
 
 bool DirectoryModel::rekey(const QString &oldPath, const QString &newPath,
                            const std::shared_ptr<Image> &authoritative) {
-    return cache.rekey(oldPath, newPath, authoritative);
+    const bool rekeyed = cache.rekey(oldPath, newPath, authoritative);
+    if(rekeyed) {
+        // 缓存里已有权威对象：旧键/新键上尚未完成的异步解码都已成为过期结果。
+        // 旧键缺失且无 authoritative 时保留登记：加载仍在途，结果到达后由
+        // Core::onModelItemReady() 完成重锚。
+        mPendingLoads.remove(oldPath);
+        mPendingLoads.remove(newPath);
+    }
+    return rekeyed;
 }
 
 bool DirectoryModel::loaderBusy() const {
@@ -245,16 +259,34 @@ bool DirectoryModel::loaderBusy() const {
 }
 
 void DirectoryModel::onImageReady(const std::shared_ptr<Image> &img, const QString &path) {
+    // 只有本次请求仍登记在案才允许落缓存：本地编辑/保存、删除/改名、切换目录
+    // 都会撤销登记。晚到结果若强行覆盖，会丢掉用户编辑或复活已移除的条目。
+    if(!mPendingLoads.remove(path))
+        return;
+
     if(!img) {
         emit loadFailed(path);
         return;
     }
 
-    // ✅ 直接insert即可，内部自动处理存在的情况（原地更新 + 移到MRU头）。
-    // 键用加载路径而不是 img->filePath()：目录模型是缓存键的唯一来源
-    // （见 Cache::insert 注释），扫描完成后 rekey 到枚举路径才不会分叉
+    // 双保险：登记仍在但缓存已有条目，说明期间发生过本地写入，以缓存为准。
+    if(cache.contains(path))
+        return;
+
+    // 键用请求路径而不是 img->filePath()：目录模型是缓存键的唯一来源；
+    // 扫描重锚后由 Core::onModelItemReady() 再 rekey 到模型路径。
     cache.insert(path, img);
     emit imageReady(img, path);
+}
+
+void DirectoryModel::onLoadFailed(const QString &path) {
+    if(mPendingLoads.remove(path))
+        emit loadFailed(path);
+}
+
+void DirectoryModel::onLoadCancelled(const QString &path) {
+    // 任务被取消/结果被丢弃：不会再有任何回调，撤销登记即可。
+    mPendingLoads.remove(path);
 }
 
 bool DirectoryModel::saveFile(const QString &filePath) {
@@ -382,6 +414,8 @@ bool DirectoryModel::saveFile(const QString &filePath, const QString &destPath) 
             // replace：先刷新缓存字节计数（原图+编辑副本已合并），再刷新模型元数据。
             // 用模型里的 filePath（而不是可能为 8.3/不同大小写的 destPath）更新，
             // 否则 containsFile() 精确查找会 miss，FSEntry 元数据保持旧值。
+            // 保存写入的像素比任何在途解码都新：撤销登记，避免晚到结果覆盖。
+            mPendingLoads.remove(filePath);
             cache.insert(filePath, img);
             dirManager.updateFileEntry(filePath);
 
@@ -465,9 +499,10 @@ void DirectoryModel::onFileModified(const QString &filePath) {
         return;
     }
 
-    // 外部修改：让缓存失效并异步重载，避免 GUI 线程同步解码。
+    // 外部修改：让缓存失效并后台重载。不能走 priority 通道 —— 那会 bump
+    // 代际并 clearTasks()，把用户正在等待的翻页加载取消/丢弃。
     if(cache.take(filePath))
-        load(filePath);
+        scheduleDecode(filePath, false);
 
     emit fileModified(filePath);
 }
@@ -521,6 +556,10 @@ void DirectoryModel::updateImage(const QString &filePath, const std::shared_ptr<
     if(!containsFile(filePath))
         return;
 
+    // 本地写入（旋转/裁剪/丢弃编辑）比任何在途解码都新：撤销待处理登记，
+    // 晚到的解码结果随后会被 onImageReady() 丢弃。
+    mPendingLoads.remove(filePath);
+
     // insert 返回"是否新增"：已存在则原地更新（返回 false），免去一次 contains 加锁查找。
     // ⭐ 键必须用调用方给出的 filePath：rekey 之后缓存键是枚举路径，而 img 内部
     // 仍保存加载时的路径，按对象路径插入会把旧键重新建出来（同一张图两份条目）
@@ -531,27 +570,50 @@ void DirectoryModel::updateImage(const QString &filePath, const std::shared_ptr<
 }
 
 void DirectoryModel::load(const QString &filePath) {
-    if(!containsFile(filePath) || loader.isLoading(filePath))
+    scheduleDecode(filePath, true);
+}
+
+void DirectoryModel::scheduleDecode(const QString &filePath, bool priority) {
+    if(!containsFile(filePath))
         return;
+
+    if(loader.isLoading(filePath)) {
+        // 已在途：优先级请求只需把它提升为当前图，避免早先 preload 的代际
+        // 在翻页后被当作过期结果丢弃。已被本地更新撤销登记的任务保持丢弃。
+        if(priority && mPendingLoads.contains(filePath)) {
+            loader.loadAsyncPriority(filePath);
+            // clearTasks() 可能取消并重启排队中的同一路径：重新登记新任务。
+            mPendingLoads.insert(filePath);
+        }
+        return;
+    }
 
     if (auto img = cache.get(filePath)) {
         emit imageReady(img, filePath);
         return;
     }
 
-    // 解码一律交给 Loader worker；GUI 线程只处理缓存命中和任务登记。
-    loader.loadAsyncPriority(filePath);
+    // 解码一律交给 Loader worker；登记在案的结果才允许进入缓存/视图。
+    mPendingLoads.insert(filePath);
+    if(priority)
+        loader.loadAsyncPriority(filePath);
+    else
+        loader.loadAsync(filePath);
 }
 
 void DirectoryModel::reload(const QString &filePath) {
-    if(cache.contains(filePath)) {
-        cache.remove(filePath);
-        dirManager.updateFileEntry(filePath);
-        load(filePath);
-    }
+    if(!containsFile(filePath) || loader.isLoading(filePath))
+        return;
+
+    // 用户显式重载：即使条目已被淘汰/缓存禁用，也要重新调度，不能因为
+    // 缓存里没有就静默无操作。updateFileEntry() 同步发出的 fileModified
+    // 此时 cache 已空，不会在 onFileModified() 里重复提交任务。
+    cache.remove(filePath);
+    dirManager.updateFileEntry(filePath);
+    scheduleDecode(filePath, true);
 }
 
 void DirectoryModel::preload(const QString &filePath) {
     if(containsFile(filePath) && !cache.contains(filePath))
-        loader.loadAsync(filePath);
+        scheduleDecode(filePath, false);
 }

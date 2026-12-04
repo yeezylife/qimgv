@@ -44,8 +44,11 @@ void Loader::clearTasks() {
 
         if (runnable->tryCancel()) {
             // CAS 成功：任务尚未启动，已被取消 → 移出哈希，转由归置区持有到下次 clearTasks/析构批量释放
+            const QString cancelledPath = it.key();
             mCancelledHolders.push_back(it.value());
             it.remove();
+            // 结果不会再有回调：通知订阅方撤销待处理登记
+            emit loadCancelled(cancelledPath);
         }
         // CAS 失败：任务已在运行，保留，完成后结果仍会进缓存（preload 在正常翻页时真正生效）
     }
@@ -90,9 +93,11 @@ void Loader::onLoadFinished(const std::shared_ptr<Image> &image, const QString &
     if (!tasks.remove(path)) {
         return; // 已被 clearTasks 取消并移出，忽略其结果
     }
-    // ⭐ 过期 preload 直接丢弃：不进缓存，不 emit，避免挤掉有用条目
+    // ⭐ 过期 preload 直接丢弃：不进缓存、不 emit imageReady，避免挤掉有用条目
     const quint64 current = mGeneration.load(std::memory_order_relaxed);
     if(generation < current && path != mPriorityPath) {
+        // 结果被丢弃：通知订阅方撤销待处理登记，否则该路径会永远停在“加载中”
+        emit loadCancelled(path);
         return;
     }
     // 事件捕获的 self 引用在事件处理完后自动释放并销毁对象，无需 deleteLater

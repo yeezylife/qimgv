@@ -39,6 +39,9 @@ struct State {
     QString currentFilePath = "";
     QString directoryPath = "";
     std::shared_ptr<Image> currentImg;
+    // currentImg 对应的模型键。Image::mPath 保留加载时的用户拼写（保存语义），
+    // 目录扫描/大小写/8.3 重锚后可能与模型键不同；缓存淘汰后仍要能找回显示的图。
+    QString currentImageKey;
     bool slideshowActive = false;
     bool shuffle = false;
     bool isEdited = false;
@@ -124,6 +127,8 @@ private:
     // 异步加载尚未完成/缓存已淘汰时返回 nullptr，调用方需自行处理。
     std::shared_ptr<Image> residentImage(const QString &filePath);
     std::shared_ptr<Image> currentImage();
+    // 异步解码在途时，基于像素的动作无法执行：明确提示，避免静默丢失。
+    void reportImageNotReady();
     std::shared_ptr<ImageStatic> getEditableImage(const QString &filePath);
     const QList<QString> &currentSelection();
 
@@ -138,11 +143,17 @@ private:
         const auto& paths = currentSelection();
         for(const auto& path : paths) {
             auto img = getEditableImage(path);
-            if(!img)
+            if(!img) {
+                // 动图/视频不支持像素编辑；只有“图还没解码出来”才提示。
+                if(!residentImage(path))
+                    reportImageNotReady();
                 continue;
+            }
             const auto source = img->getImage();
-            if(!source)
+            if(!source) {
+                mw->showError(tr("Could not open image"));
                 continue;
+            }
 
             QImage result = editFunc(*source, as...);
             

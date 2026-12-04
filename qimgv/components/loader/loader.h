@@ -28,6 +28,9 @@ public:
 signals:
     void loadFinished(std::shared_ptr<Image>, const QString &path);
     void loadFailed(const QString &path);
+    // 任务未产出结果：排队中被 clearTasks() 取消，或过期 preload 结果被丢弃。
+    // 订阅方应撤销对该路径的待处理登记，不要继续等待 finished/failed。
+    void loadCancelled(const QString &path);
 
 private:
     QHash<QString, std::shared_ptr<LoaderRunnable>> tasks;

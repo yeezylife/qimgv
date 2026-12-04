@@ -1,6 +1,7 @@
 #pragma once
 #include <QObject>
 #include <QHash>
+#include <QSet>
 #include "cache/cache.h"
 #include "directorymanager/directorymanager.h"
 #include "scaler/scaler.h"
@@ -89,7 +90,7 @@ private:
     Cache cache;
     // 自己发起保存时置位：DirectoryManager::updateFileEntry() 会同步 emit
     // fileModified，但这个变更的最终像素已经在缓存对象里，不能按外部修改把
-    // 条目丢掉再同步重解码一遍。
+    // 条目丢掉再重新解码一遍。
     bool mSelfWrite = false;
     // QSaveFile 提交后 watcher 还会异步补 modify/add/remove 事件。不能只按
     // 路径判断来源，否则窗口期内真正的外部修改会被吞掉；记录保存后的
@@ -103,8 +104,18 @@ private:
     quint64 mSelfWriteSerial = 0;
     bool isExpectedSelfWrite(const QString &path);
 
+    // 已提交给 Loader、尚未回调的路径。本地更新（编辑/保存/rekey）、删除/改名
+    // 或切换目录会撤销登记，晚到的异步结果随即被丢弃 —— 否则它会覆盖用户编辑，
+    // 或把已不存在的条目重新写回缓存。
+    QSet<QString> mPendingLoads;
+    // priority=true 供翻页/显式重载等用户等待的路径；false 供 preload 与
+    // watcher 触发的后台刷新，避免抢占或取消 priority 通道上的任务。
+    void scheduleDecode(const QString &filePath, bool priority);
+
 private slots:
     void onImageReady(const std::shared_ptr<Image> &img, const QString &path);
+    void onLoadFailed(const QString &path);
+    void onLoadCancelled(const QString &path);
     void onSortingChanged();
     void onFileAdded(const QString &filePath);
     void onFileRemoved(const QString &filePath, int index);

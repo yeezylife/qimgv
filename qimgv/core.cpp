@@ -403,7 +403,7 @@ bool Core::reanchorCurrentPath() {
     } else {
         model->rekey(previousPath, actualPath);
     }
-    state.currentFilePath = actualPath;
+    state.currentFilePath = std::move(actualPath);
     return true;
 }
 

@@ -63,9 +63,9 @@ private:
     // 在下次 clearTasks/析构时统一释放
     std::vector<std::shared_ptr<LoaderRunnable>> mCancelledHolders;
 
-    // 任务已从任务表摘出后的统一作废路径：取消排队中的任务并同步通知订阅方。
+    // 任务已从任务表摘出后的统一丢弃路径：取消排队中的任务并同步通知订阅方。
     // 运行中的任务无法停止，其完成事件会因任务身份不再匹配而被丢弃。
-    void cancelTask(const QString &path, std::shared_ptr<LoaderRunnable> runnable);
+    void discardTask(const QString &path, std::shared_ptr<LoaderRunnable> runnable);
 
     void doLoadAsync(QThreadPool *targetPool, const QString &path, quint64 generation);
     void onLoadFinished(const std::shared_ptr<Image> &image, quint64 generation,

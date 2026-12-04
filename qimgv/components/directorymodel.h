@@ -105,9 +105,13 @@ private:
     bool isExpectedSelfWrite(const QString &path);
 
     // 已提交给 Loader、尚未回调的路径。本地更新（编辑/保存/rekey）、删除/改名
-    // 或切换目录会撤销登记，晚到的异步结果随即被丢弃 —— 否则它会覆盖用户编辑，
-    // 或把已不存在的条目重新写回缓存。
+    // 或切换目录会撤销登记并作废对应 Loader 任务，晚到的异步结果随即被丢弃 ——
+    // 否则它会覆盖用户编辑，或把已不存在的条目重新写回缓存。
     QSet<QString> mPendingLoads;
+    // 撤销单条/全部待处理登记，并让 Loader 丢弃对应任务（排队取消、运行中结果
+    // 作废）。作废后同一路径可以立即重新提交解码。
+    void discardLoad(const QString &filePath);
+    void discardAllLoads();
     // priority=true 供翻页/显式重载等用户等待的路径；false 供 preload 与
     // watcher 触发的后台刷新，避免抢占或取消 priority 通道上的任务。
     void scheduleDecode(const QString &filePath, bool priority);

@@ -1,6 +1,8 @@
 #include "loader.h"
 #include "settings.h"
 #include <QMutableHashIterator>
+#include <QList>
+#include <utility>
 
 Loader::Loader() {
     pool = new QThreadPool(this);
@@ -37,6 +39,7 @@ void Loader::clearTasks() {
     // 归置区在下次 clearTasks/析构时批量释放（单次而非 N 次主线程唤醒）。
     mCancelledHolders.clear();
     QMutableHashIterator<QString, std::shared_ptr<LoaderRunnable>> it(tasks);
+    QList<QString> cancelled;
 
     while (it.hasNext()) {
         it.next();
@@ -44,14 +47,30 @@ void Loader::clearTasks() {
 
         if (runnable->tryCancel()) {
             // CAS 成功：任务尚未启动，已被取消 → 移出哈希，转由归置区持有到下次 clearTasks/析构批量释放
-            const QString cancelledPath = it.key();
+            cancelled.append(it.key());
             mCancelledHolders.push_back(it.value());
             it.remove();
-            // 结果不会再有回调：通知订阅方撤销待处理登记
-            emit loadCancelled(cancelledPath);
         }
         // CAS 失败：任务已在运行，保留，完成后结果仍会进缓存（preload 在正常翻页时真正生效）
     }
+
+    // 哈希遍历结束后再通知：订阅方可能再次调用 Loader，不能在迭代中重入。
+    for(const QString &path : std::as_const(cancelled))
+        emit loadCancelled(path);
+}
+
+void Loader::invalidate(const QString &path) {
+    auto it = tasks.find(path);
+    if(it == tasks.end())
+        return;
+
+    const std::shared_ptr<LoaderRunnable> runnable = it.value();
+    // 先从任务表移除：运行中的 worker 无法停止，但它完成后的回调会因任务身份
+    // 不再匹配而被丢弃；同一路径随后可以立即重新提交，不会被旧任务挡住。
+    tasks.erase(it);
+    if(runnable->tryCancel())
+        mCancelledHolders.push_back(runnable); // 尚未启动：结果不会再产生
+    emit loadCancelled(path);
 }
 
 bool Loader::isBusy() const {
@@ -89,10 +108,15 @@ void Loader::doLoadAsync(QThreadPool *targetPool, const QString &path, quint64 g
     targetPool->start(runnable.get());
 }
 
-void Loader::onLoadFinished(const std::shared_ptr<Image> &image, const QString &path, quint64 generation) {
-    if (!tasks.remove(path)) {
-        return; // 已被 clearTasks 取消并移出，忽略其结果
-    }
+void Loader::onLoadFinished(const std::shared_ptr<Image> &image, const QString &path,
+                            quint64 generation,
+                            const std::shared_ptr<LoaderRunnable> &runnable) {
+    // 只处理仍挂在任务表上的那个任务：invalidate() 会把运行中的任务提前移出，
+    // 之后同一路径可能已经有一个新任务，旧任务的结果不能删掉/覆盖它。
+    auto it = tasks.find(path);
+    if(it == tasks.end() || it.value() != runnable)
+        return;
+    tasks.erase(it);
     // ⭐ 过期 preload 直接丢弃：不进缓存、不 emit imageReady，避免挤掉有用条目
     const quint64 current = mGeneration.load(std::memory_order_relaxed);
     if(generation < current && path != mPriorityPath) {

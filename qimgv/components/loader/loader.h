@@ -31,10 +31,10 @@ public:
     enum class RekeyResult {
         Migrated,     // 任务已改挂到 newPath
         KeptExisting, // newPath 已有任务：作废旧任务，保留模型键上的任务
-        NoTask        // oldPath 没有在途任务（已完成/已作废）
+        NoTask        // oldPath 没有在途任务，或参数无效（oldPath == newPath / newPath 为空）
     };
-    // Migrated/KeptExisting 都保证 newPath 上仍有存活任务，后者的
-    // invalidate(oldPath) 会同步 emit loadCancelled。
+    // 无效参数返回 NoTask，调用方应先跳过；Migrated/KeptExisting 都保证
+    // newPath 上仍有存活任务，后者的 invalidate(oldPath) 会同步 emit loadCancelled。
     RekeyResult rekeyTask(const QString &oldPath, const QString &newPath);
     
     bool isBusy() const;

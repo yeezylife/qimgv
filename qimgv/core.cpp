@@ -645,21 +645,21 @@ void Core::onDraggedOut() {
     if (state.currentFilePath.isEmpty() || !model->containsFile(state.currentFilePath))
         return;
 
+    const bool fileExists = QFileInfo::exists(state.currentFilePath);
     auto img = currentImage();
-    if (!img)
-        return;
 
     QMimeData *mimeData = nullptr;
-
-    // 优先使用原始文件 URL：未编辑且原文件确实存在
-    if (!img->isEdited() && QFileInfo::exists(state.currentFilePath)) {
+    // 文件级拖出不依赖像素：未编辑（或解码尚未完成）时直接给原始文件 URL。
+    // 编辑过或原文件丢失才走完整处理（会生成临时 PNG）。
+    if (fileExists && (!img || !img->isEdited())) {
         mimeData = new QMimeData();
         mimeData->setUrls({QUrl::fromLocalFile(state.currentFilePath)});
-    } else {
-        // 编辑过或原文件丢失时，走完整处理（会生成临时 PNG）
+    } else if (img) {
         mimeData = getMimeDataForImage(img, TARGET_DROP);
         if (!mimeData)
             return;
+    } else {
+        return;
     }
 
     QDrag *drag = new QDrag(this);
@@ -823,7 +823,10 @@ void Core::onFileRemoved(const QString& filePath, int index) {
     if(model->isEmpty()) {
         mw->closeImage();
         state.hasActiveImage = false;
+        state.isEdited = false;
+        mw->hideSaveOverlay();
         state.currentFilePath = "";
+        state.currentImg.reset();
         state.currentImageKey.clear();
     }
     if(state.currentFilePath == filePath) {
@@ -1140,6 +1143,20 @@ void Core::reportImageNotReady() {
 
 std::shared_ptr<Image> Core::currentImage() {
     return residentImage(state.currentFilePath);
+}
+
+bool Core::isCurrentFile(const QString &filePath) const {
+    if(!model || filePath.isEmpty() || state.currentFilePath.isEmpty())
+        return false;
+
+    // findModelFileIndex 在精确命中失败时会按平台规则回退：Windows 上对 8.3
+    // 短名/大小写做 canonical 映射，POSIX 上由 samePath 处理词法差异。
+    // 不能直接用 sameFile()：同一文件的两个符号链接是不同目录项，语义不同。
+    QString modelPath;
+    const int index = findModelFileIndex(*model, filePath, &modelPath);
+    if(index >= 0)
+        return samePath(modelPath, state.currentFilePath);
+    return samePath(filePath, state.currentFilePath);
 }
 
 std::shared_ptr<ImageStatic> Core::getEditableImage(const QString &filePath) {
@@ -1680,10 +1697,18 @@ void Core::jumpToLast() {
 
 void Core::onLoadFailed(const QString &path) {
     mw->showMessage(tr("Load failed: ") + path);
-    if(samePath(path, state.currentFilePath)) {
+    if(isCurrentFile(path)) {
+        const bool hadActiveImage = state.hasActiveImage;
         mw->closeImage();
+        state.hasActiveImage = false;
+        state.isEdited = false;
+        mw->hideSaveOverlay();
+        // 失败路径没有可用像素：清掉当前显示引用，避免后续像素操作把已关闭的
+        // 旧图重新写回缓存/视图。
+        state.currentImg.reset();
+        state.currentImageKey.clear();
         // ⭐ 首图加载失败也要显示窗口：main.cpp 只在 firstImageReady 里 showGui
-        if(!state.hasActiveImage)
+        if(!hadActiveImage)
             emit firstImageReady();
         // ⭐ 幻灯片异步加载失败时没有 onModelItemReady 可依赖：
         // 直接重启计时，到点后从当前（失败）图前进到下一张，避免整场幻灯片停住
@@ -1693,13 +1718,13 @@ void Core::onLoadFailed(const QString &path) {
 }
 
 void Core::onModelItemReady(const std::shared_ptr<Image>& img, const QString &path) {
-    if(samePath(path, state.currentFilePath)) {
-        // 重新锚定后仍在途的加载会带着用户路径到达（大小写可能不同）：
+    if(isCurrentFile(path)) {
+        // 重新锚定后仍在途的加载会带着用户路径到达（大小写/8.3 短名可能不同）：
         // 缓存 entry 的键就是这条加载路径（Cache::insert 由目录模型显式给键），
-        // 这里把键改到当前路径。rekey 以被改键的条目为准：目标键即使已被同一文件的
-        // 另一次加载占用，也会被刚解码出的这份覆盖，保证 state.currentImg 与
-        // cachedImage(state.currentFilePath) 是同一个对象。旧键若已被淘汰，
-        // img 作为 authoritative 直接回填规范键，避免同一张图再解码一次。
+        // 这里把键改到当前模型路径。rekey 以被改键的条目为准：目标键即使已被
+        // 同一文件的另一次加载占用，也会被刚解码出的这份覆盖，保证
+        // state.currentImg 与 cachedImage(state.currentFilePath) 是同一个对象。
+        // 旧键若已被淘汰，img 作为 authoritative 直接回填规范键，避免再解码一次。
         if(path != state.currentFilePath)
             model->rekey(path, state.currentFilePath, img);
         state.currentImg = img;

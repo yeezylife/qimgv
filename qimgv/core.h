@@ -127,6 +127,9 @@ private:
     // 异步加载尚未完成/缓存已淘汰时返回 nullptr，调用方需自行处理。
     std::shared_ptr<Image> residentImage(const QString &filePath);
     std::shared_ptr<Image> currentImage();
+    // 加载/失败回调携带的可能是用户拼写（大小写/8.3/链接），先映射回模型条目
+    // 再判断是否当前图，避免重锚后回调被误判成别的文件。
+    bool isCurrentFile(const QString &filePath) const;
     // 异步解码在途时，基于像素的动作无法执行：明确提示，避免静默丢失。
     void reportImageNotReady();
     std::shared_ptr<ImageStatic> getEditableImage(const QString &filePath);

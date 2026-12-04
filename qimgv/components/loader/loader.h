@@ -21,6 +21,10 @@ public:
     void loadAsyncPriority(const QString &path);
     void loadAsync(const QString &path);
     void clearTasks();
+    // 作废某路径的加载：排队中的任务直接取消；已在运行的任务无法停止，但会立刻
+    // 从任务表移除并 emit loadCancelled，完成后的结果按任务身份丢弃。
+    // 作废后同一路径可以立即重新提交，不会被旧任务挡住。
+    void invalidate(const QString &path);
     
     bool isBusy() const;
     bool isLoading(const QString &path);
@@ -28,11 +32,13 @@ public:
 signals:
     void loadFinished(std::shared_ptr<Image>, const QString &path);
     void loadFailed(const QString &path);
-    // 任务未产出结果：排队中被 clearTasks() 取消，或过期 preload 结果被丢弃。
-    // 订阅方应撤销对该路径的待处理登记，不要继续等待 finished/failed。
+    // 该任务不会产出结果：排队中被取消，或结果因代际过期/任务被作废而丢弃。
+    // 订阅方应撤销该路径的待处理登记，不要继续等待 finished/failed。
     void loadCancelled(const QString &path);
 
 private:
+    // 任务表按路径去重；invalidate() 会移除运行中的条目，以便同一路径立即重新
+    // 入队，因此完成回调必须校验任务身份，不能只按路径删除。
     QHash<QString, std::shared_ptr<LoaderRunnable>> tasks;
     QThreadPool *pool;         // 预加载线程池
     QThreadPool *priorityPool; // 当前图片专用，避免被运行中的 preload 卡住
@@ -46,5 +52,7 @@ private:
     std::vector<std::shared_ptr<LoaderRunnable>> mCancelledHolders;
 
     void doLoadAsync(QThreadPool *targetPool, const QString &path, quint64 generation);
-    void onLoadFinished(const std::shared_ptr<Image> &image, const QString &path, quint64 generation);
+    void onLoadFinished(const std::shared_ptr<Image> &image, const QString &path,
+                        quint64 generation,
+                        const std::shared_ptr<LoaderRunnable> &runnable);
 };

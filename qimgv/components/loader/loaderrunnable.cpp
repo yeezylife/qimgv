@@ -18,8 +18,7 @@ void LoaderRunnable::run() {
         // 结果经排队连接送回主线程；keepAlive 捕获在事件处理期间维系任务对象存活（无需 deleteLater）
         QMetaObject::invokeMethod(loader,
             [host = loader, p = std::move(path), image = std::move(image), gen = generation, keepAlive = self]() {
-                (void)keepAlive;
-                host->onLoadFinished(image, p, gen);
+                host->onLoadFinished(image, p, gen, keepAlive);
             }, Qt::QueuedConnection);
     } else {
         // 已被 clearTasks 取消：排队期间靠 self 自持存活，取消后转由归置区批量持有，

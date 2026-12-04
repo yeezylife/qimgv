@@ -93,6 +93,9 @@ private:
     bool setDirectory(const QString& path);
     // 把当前图从用户拼写锚到模型枚举路径；true = 当前图已在模型里。
     bool reanchorCurrentPath();
+    // 扫描快照漏掉当前图后的补偿：能锚定就强制重解码，仍缺席则保留标记。
+    // alreadyAnchored 表示调用方刚调用过 reanchorCurrentPath()。
+    bool refreshScanMissedCurrentFile(bool alreadyAnchored);
 
     QMimeData *getMimeDataForImage(const std::shared_ptr<Image>& img, MimeDataTarget target);
     QTranslator *translator = nullptr;
@@ -103,9 +106,9 @@ private:
     QHash<QString, qint64> editedImageCacheKeys;
     // currentSelection() 复用单元素列表，避免每次调用分配
     QList<QString> mCurrentSelection;
-    // 扫描快照里缺当前图、只在 watcher 重放中回到模型时的用户拼写。
-    // 重放按模型拼写处理修改/替换，看不到旧键上的缓存与 pending；loaded 后
-    // 若已能锚定，必须以新键强制重解码，不能只搬旧像素。
+    // 扫描快照里缺当前图时的用户拼写。重放按模型拼写处理修改/替换，看不到
+    // 旧键上的缓存与 pending：若重放中或之后才回到模型，必须重新锚定并重解码；
+    // 锚定前一直保留，供 watcher 重放之外的 ADD 补做。
     QString scanMissedCurrentPath;
     // setupFullUi 与版本检查只调度一次
     bool fullUiInitialized = false;

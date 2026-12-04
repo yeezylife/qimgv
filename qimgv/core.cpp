@@ -407,6 +407,31 @@ bool Core::reanchorCurrentPath() {
     return true;
 }
 
+// 扫描快照漏掉当前图后的统一补偿。alreadyAnchored 表示调用方刚做过
+// reanchorCurrentPath()，否则这里补做。返回 false 表示当前图仍不在模型里：
+// 标记继续保留，等待 watcher 在重放之外补发 ADD。
+bool Core::refreshScanMissedCurrentFile(bool alreadyAnchored) {
+    if(scanMissedCurrentPath.isEmpty())
+        return true;
+
+    // 标记记录的是扫描前的当前路径；显式加载/另存后当前图已切换，标记不再适用。
+    // sameFile 处理大小写/8.3/符号链接；文件暂时缺席时退回词法比较。
+    if(!sameFile(scanMissedCurrentPath, state.currentFilePath)
+       && !samePath(scanMissedCurrentPath, state.currentFilePath)) {
+        scanMissedCurrentPath.clear();
+        return true;
+    }
+
+    if(!alreadyAnchored && !reanchorCurrentPath())
+        return false;
+
+    // 重放中的 ADD/MODIFY 看不到旧拼写上的缓存与 pending，直接改键会把替换前
+    // 的像素搬到模型键；丢掉旧对象重新解码，保证显示与磁盘一致。
+    scanMissedCurrentPath.clear();
+    model->reload(state.currentFilePath);
+    return true;
+}
+
 // 扫描结果替换列表后、扫描期间缓冲的 watcher 事件重放前：先把当前图锚到
 // 枚举路径，否则重放的大小写/8.3 事件命中不了缓存键和 pending 解码。
 void Core::onModelListRebuilt() {
@@ -416,7 +441,8 @@ void Core::onModelListRebuilt() {
 
     // 当前图不在扫描快照里：它可能只在随后的 watcher 重放中才回到模型。
     // 重放按模型拼写处理修改/替换，看不到仍挂在用户拼写上的缓存与 pending，
-    // 直接重锚会把替换前的像素搬到模型键。记下这条路径，loaded 后强制重解码。
+    // 直接重锚会把替换前的像素搬到模型键。记下这条路径，loaded 后重新锚定并
+    // 强制重解码；重放仍未补回时保留标记，交给后续 ADD 或下一次导航。
     scanMissedCurrentPath = state.currentFilePath;
 }
 
@@ -431,14 +457,24 @@ void Core::onModelLoaded() {
     // watcher 事件重放可能新增/改名当前条目（例如扫描快照漏掉的原子替换）：
     // scanApplied 的预重锚看不到这些变化，loaded 后补一次。
     const bool anchored = reanchorCurrentPath();
-    if(anchored && !scanMissedCurrentPath.isEmpty()
-       && sameFile(scanMissedCurrentPath, state.currentFilePath)) {
-        // 预重锚没有找到当前图，它是在重放期间才回到模型的。重放期间的
-        // 修改/替换事件没有命中旧拼写上的缓存与 pending，只改键会留下
-        // 替换前的像素；丢掉旧对象重新解码，保证显示与磁盘一致。
-        model->reload(state.currentFilePath);
+    if(!refreshScanMissedCurrentFile(anchored)
+       && !QFileInfo::exists(state.currentFilePath)) {
+        // 扫描快照漏掉了当前图，重放也没把它带回来：磁盘上确实已删除。
+        // 对快照外的条目，重放产生的 REMOVE 会被丢弃，这里主动撤掉旧显示；
+        // 保留路径与标记，非原子替换随后补发 ADD 时还能恢复。
+        model->unload(state.currentFilePath);
+        editedImageCacheKeys.remove(state.currentFilePath);
+        mw->closeImage();
+        state.hasActiveImage = false;
+        state.isEdited = false;
+        mw->hideSaveOverlay();
+        state.currentImg.reset();
+        state.currentImageKey.clear();
+        if(model->isEmpty()) {
+            state.currentFilePath.clear();
+            scanMissedCurrentPath.clear();
+        }
     }
-    scanMissedCurrentPath.clear();
 
     // 当前图已由 reanchorCurrentPath() 锚到枚举路径。
     // 首次打开时扫描尚未完成，loadFileIndex() 看到的邻图为空，这里补一次
@@ -904,6 +940,12 @@ void Core::onFileRenamed(const QString& fromPath, int /*indexFrom*/, const QStri
 
 void Core::onFileAdded(const QString& filePath) {
     Q_UNUSED(filePath)
+
+    // watcher 的 ADD 可能晚于扫描重放（慢速非原子替换等）：这时没有
+    // onModelLoaded 兜底，补一次重锚+重解码，否则旧像素会一直占着当前键。
+    if(!scanMissedCurrentPath.isEmpty())
+        refreshScanMissedCurrentFile(false);
+
     updateInfoString();
     // ⭐ 与首图/幻灯片一致：异步解码，避免在 GUI 线程同步读盘。
     // pendingOpen 期间由 openPendingImage() 统一决定打开首图还是末图：

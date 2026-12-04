@@ -993,25 +993,18 @@ bool DirectoryManager::renameFileEntryBatch(const QString &oldPath, const QStrin
         return false;
     }
     auto newEntryOpt = FSEntry::fromPath(newFilePath, newName);
-    // 目标不可用（不在磁盘上/被目录占用/后缀不支持）时，只有旧路径也消失
-    // 才删条目：旧路径仍在说明事件已过期（改名回滚/未落地），保留现状，
+    // 目标不可用（不在磁盘上/被目录占用/后缀不支持）时，只有旧路径也不再是
+    // 文件才删条目：旧路径仍在说明事件已过期（改名回滚/未落地），保留现状，
     // 交给后续事件结算。
-    if(!newEntryOpt || newEntryOpt->isDirectory) {
-        if(QFileInfo(oldPath).isFile())
+    const bool targetUnusable = !newEntryOpt || newEntryOpt->isDirectory
+                                || !hasSupportedSuffix(newEntryOpt->name, *mSuffixMatcher);
+    if(targetUnusable) {
+        if(fi.isFile())
             return false;
         const int idx = indexOfFile(oldPath);
         extraRemoves.append(QPair<QString,int>(oldPath, idx));
         fileEntryVec.erase(fileEntryVec.begin() + idx);
         // 内核自行维护索引不变量：任何 erase 都必须同步映射（调用方无需兜底 rebuild）
-        updateFileIndexAfterRemove(oldPath, idx);
-        return false;
-    }
-    if(!hasSupportedSuffix(newEntryOpt->name, *mSuffixMatcher)) {
-        if(QFileInfo(oldPath).isFile())
-            return false;
-        const int idx = indexOfFile(oldPath);
-        extraRemoves.append(QPair<QString,int>(oldPath, idx));
-        fileEntryVec.erase(fileEntryVec.begin() + idx);
         updateFileIndexAfterRemove(oldPath, idx);
         return false;
     }
@@ -1397,14 +1390,16 @@ void DirectoryManager::processPendingRenames(const QVector<QPair<QString, QStrin
     };
 
     // 解析该 link 真正的落点。链尾可能已被（事件尚未到达的）后续操作再次
-    // 移走：从链尾回退到最后一个仍存在的 link；都不存在时再退回事件自身的
-    // 直接目标，避免把仍躺在磁盘上的文件当成已删除。
+    // 移走：先回退到链上最后一个仍存在的文件；链上都不在时优先用事件自身
+    // 的直接目标（若它仍是文件），否则保留链尾交给调用方按缺失处理，避免
+    // 把仍躺在磁盘上的文件当成已删除。
     // 前提：更晚的 link 搬走的是同一个文件；同名文件在一批事件内被删除重建
     // 无法仅凭事件名区分，按链处理。
     const auto resolveFileTarget = [&](int i) -> QString {
-        QString targetPath = siblingPath(renames.at(i).first, renames.at(i).second);
+        const QString directPath = siblingPath(renames.at(i).first, renames.at(i).second);
+        QString targetPath = directPath;
         int targetIndex = i;
-        QString lastExisting;
+        QString lastExistingFile;
         while(true) {
             const auto next = renameIndex.constFind(targetPath);
             if(next == renameIndex.cend() || *next <= targetIndex)
@@ -1412,18 +1407,19 @@ void DirectoryManager::processPendingRenames(const QVector<QPair<QString, QStrin
             targetIndex = *next;
             targetPath = siblingPath(renames.at(targetIndex).first,
                                      renames.at(targetIndex).second);
-            if(QFileInfo::exists(targetPath))
-                lastExisting = targetPath;
+            if(QFileInfo(targetPath).isFile())
+                lastExistingFile = targetPath;
         }
         if(targetIndex == i)
             return targetPath;
-        if(!lastExisting.isEmpty())
-            return lastExisting;
-        const QString direct = siblingPath(renames.at(i).first, renames.at(i).second);
-        return QFileInfo::exists(direct) ? direct : targetPath;
+        if(!lastExistingFile.isEmpty())
+            return lastExistingFile;
+        return QFileInfo(directPath).isFile() ? directPath : targetPath;
     };
 
     // 链上多个 link 可能解析到同一终点：条目只落地一次，改名语义仍逐条送达。
+    // 索引 rename 会把条目从 oldPath 搬走，落地标记必须跟着搬；否则交换/
+    // 轮转中后续 link 再落到已搬空的旧名时会被误判为重复而跳过。
     QSet<QString> landedTargets;
 
     // ⭐ 逐条即时更新（文件重命名还需 emit），保证索引与视图增量一致（链式 rename 依赖新鲜索引）；
@@ -1449,12 +1445,17 @@ void DirectoryManager::processPendingRenames(const QVector<QPair<QString, QStrin
             QVector<QString> extraRefresh;
             if(renameFileEntryBatch(oldPath, QFileInfo(targetPath).fileName(), emitInfo,
                                     extraRemoves, extraAdds, extraRefresh)) {
+                // 条目已从 oldPath 搬走，该路径的落地标记随之失效；目标路径
+                // 现在是活的条目，后续 link 落到同一终点时无需重复插入/刷新。
+                landedTargets.remove(oldPath);
                 landedTargets.insert(emitInfo.to);
                 emit fileRenamed(emitInfo.from, emitInfo.fromIndex, emitInfo.to, emitInfo.toIndex);
             } else {
                 // 内核已维护索引不变量：只应用额外新增/刷新，不再整表 rebuild
-                for(const auto &er : extraRemoves)
+                for(const auto &er : extraRemoves) {
+                    landedTargets.remove(er.first);
                     emit fileRemoved(er.first, er.second);
+                }
                 for(const auto &p : extraRefresh)
                     updateFileEntry(p);
                 for(const auto &p : extraAdds)

@@ -189,7 +189,7 @@ private:
     // 由调用方按条 emit（链式 rename 依赖每步新鲜索引）。
     // 文件重命名还需 emit；目录重命名只需索引映射。
     // 文件目标不可用（不在磁盘上/被目录占用/后缀不支持）时先看旧路径：
-    // 旧路径也消失才删条目，仍在则保留现状（事件过期/已回滚），交给后续事件结算。
+    // 旧路径也不再是文件才删条目，仍在则保留现状（事件过期/已回滚），交给后续事件结算。
     struct FileRenameEmit { QString from; int fromIndex; QString to; int toIndex; };
     bool renameFileEntryBatch(const QString &oldPath, const QString &newName,
                               FileRenameEmit &emitOut, QVector<QPair<QString,int>> &extraRemoves,

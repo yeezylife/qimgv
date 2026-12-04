@@ -25,6 +25,10 @@ public:
     // 从任务表移除并 emit loadCancelled，完成后的结果按任务身份丢弃。
     // 作废后同一路径可以立即重新提交，不会被旧任务挡住。
     void invalidate(const QString &path);
+    // 把 oldPath 的任务改挂到 newPath（目录扫描后用户拼写 → 枚举路径）。
+    // 任务仍在跑时完成回调按任务身份识别，结果会以新键路径送出；newPath 已有
+    // 任务时（同一文件的重复解码）丢弃旧任务，保留模型键那个。
+    bool rekeyTask(const QString &oldPath, const QString &newPath);
     
     bool isBusy() const;
     bool isLoading(const QString &path);
@@ -37,8 +41,9 @@ signals:
     void loadCancelled(const QString &path);
 
 private:
-    // 任务表按路径去重；invalidate() 会移除运行中的条目，以便同一路径立即重新
-    // 入队，因此完成回调必须校验任务身份，不能只按路径删除。
+    // 任务表按路径去重；invalidate() 会移除运行中的条目，rekeyTask() 会改键，
+    // 因此完成回调必须校验任务身份，不能只按路径删除。结果路径以任务表当前
+    // 键为准（rekey 后旧拼写事件不再携带权威路径）。
     QHash<QString, std::shared_ptr<LoaderRunnable>> tasks;
     QThreadPool *pool;         // 预加载线程池
     QThreadPool *priorityPool; // 当前图片专用，避免被运行中的 preload 卡住
@@ -52,7 +57,6 @@ private:
     std::vector<std::shared_ptr<LoaderRunnable>> mCancelledHolders;
 
     void doLoadAsync(QThreadPool *targetPool, const QString &path, quint64 generation);
-    void onLoadFinished(const std::shared_ptr<Image> &image, const QString &path,
-                        quint64 generation,
+    void onLoadFinished(const std::shared_ptr<Image> &image, quint64 generation,
                         const std::shared_ptr<LoaderRunnable> &runnable);
 };

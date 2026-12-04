@@ -164,6 +164,7 @@ void Core::connectComponents() {
     connect(model.get(), &DirectoryModel::fileRenamed,    this, &Core::onFileRenamed);
     connect(model.get(), &DirectoryModel::fileModified,   this, &Core::onFileModified);
     connect(model.get(), &DirectoryModel::loaded,         this, &Core::onModelLoaded);
+    connect(model.get(), &DirectoryModel::scanApplied,    this, &Core::onModelListRebuilt);
     connect(model.get(), &DirectoryModel::imageReady,     this, &Core::onModelItemReady);
     connect(model.get(), &DirectoryModel::imageUpdated,   this, &Core::onModelItemUpdated);
     connect(model.get(), &DirectoryModel::sortingChanged, this, &Core::onModelSortingChanged);
@@ -351,6 +352,36 @@ void Core::syncRandomizer() {
     }
 }
 
+// 扫描结果已替换列表、扫描期间缓冲的 watcher 事件尚未重放。必须先把当前图
+// 从用户拼写锚到枚举路径：watcher 事件用的是磁盘枚举拼写（大小写/8.3），
+// 直接重放会命中不了缓存键和 pending 解码，晚到的旧像素会覆盖外部修改。
+void Core::onModelListRebuilt() {
+    const QString previousPath = state.currentFilePath;
+    if(previousPath.isEmpty())
+        return;
+
+    QString actualPath;
+    const int currentIndex = findModelFileIndex(*model, previousPath, &actualPath);
+    if(currentIndex < 0 || actualPath == previousPath)
+        return;
+
+    // 旧键缺失有两种可能：加载仍在途（currentImg 还是上一张或为空），或条目
+    // 已被淘汰/缓存禁用而对象仍被显示持有。后者用显示中的对象回填规范键，
+    // 避免 cachedImage(actualPath) 命中另一份对象（有解码在途时 rekey() 会
+    // 改为迁移 pending，不会让旧对象占住新键）。
+    // filePath() 校验归属是必须的：loadPath() 打开新文件时不重置 currentImg，
+    // 翻页在途时它仍属于上一张，绝不能回填到当前路径。
+    if(state.currentImg &&
+       sameFile(state.currentImg->filePath(), previousPath)) {
+        model->rekey(previousPath, actualPath, state.currentImg);
+        // 显示对象的模型键随重锚更新：缓存淘汰后仍能按新键找回它。
+        state.currentImageKey = actualPath;
+    } else {
+        model->rekey(previousPath, actualPath);
+    }
+    state.currentFilePath = actualPath;
+}
+
 void Core::onModelLoaded() {
     if(state.pendingOpen != PendingOpen::None) {
         if(shuffle)
@@ -359,42 +390,13 @@ void Core::onModelLoaded() {
         return;
     }
 
-    // 扫描完成会以目录枚举得到的路径重建列表：用户传入路径可能只有大小写不同。
-    // 重新锚定到模型中的实际路径（不重新加载/重装当前图，也不触碰视图状态），
-    // 否则 indexOfFile/nextOf/prevOf 会因精确匹配失败而无法翻页。
-    // 图片缓存同样按加载路径精确查找，必须同步改键，否则重新锚定后
-    // isLoaded()/cachedImage() 全部 miss：缩放不再请求、幻灯片计时不启动、
-    // 信息栏尺寸归零。
-    const QString previousPath = state.currentFilePath;
-    QString actualPath;
-    const int currentIndex = previousPath.isEmpty()
-        ? -1
-        : findModelFileIndex(*model, previousPath, &actualPath);
-
-    if(currentIndex >= 0) {
-        if(actualPath != previousPath) {
-            // 旧键缺失有两种可能：加载仍在途（currentImg 还是上一张或为空），或条目已被
-            // 淘汰/缓存禁用而对象仍被显示持有。后者用显示中的对象回填规范键，避免
-            // cachedImage(actualPath) 命中另一份对象，且不重新解码。
-            // filePath() 校验归属是必须的：loadPath() 打开新文件时不重置 currentImg，
-            // 翻页在途时它仍属于上一张，绝不能回填到当前路径。
-            if(state.currentImg &&
-               sameFile(state.currentImg->filePath(), previousPath)) {
-                model->rekey(previousPath, actualPath, state.currentImg);
-                // 显示对象的模型键随重锚更新：缓存淘汰后仍能按新键找回它。
-                state.currentImageKey = actualPath;
-            } else {
-                model->rekey(previousPath, actualPath);
-            }
-            state.currentFilePath = actualPath;
-        }
-
-        // 首次打开时扫描尚未完成，loadFileIndex() 看到的邻图为空。
-        // 列表就绪后补一次预加载；loader 按路径去重，重扫/排序不会重复提交任务。
-        if(settings->usePreloader()) {
-            model->preload(model->nextOf(actualPath));
-            model->preload(model->prevOf(actualPath));
-        }
+    // 当前图已由 onModelListRebuilt() 在 watcher 事件重放前锚到枚举路径。
+    // 首次打开时扫描尚未完成，loadFileIndex() 看到的邻图为空，这里补一次
+    // 预加载；loader 按路径去重，重扫/排序不会重复提交任务。
+    if(!state.currentFilePath.isEmpty() && settings->usePreloader()
+       && findModelFileIndex(*model, state.currentFilePath, nullptr) >= 0) {
+        model->preload(model->nextOf(state.currentFilePath));
+        model->preload(model->prevOf(state.currentFilePath));
     }
 
     if(shuffle)
@@ -821,6 +823,7 @@ FileOpResult Core::removeFile(const QString& filePath, bool trash) {
 void Core::onFileRemoved(const QString& filePath, int index) {
     editedImageCacheKeys.remove(filePath);
     if(model->isEmpty()) {
+        stopSlideshow();
         mw->closeImage();
         state.hasActiveImage = false;
         state.isEdited = false;
@@ -829,7 +832,7 @@ void Core::onFileRemoved(const QString& filePath, int index) {
         state.currentImg.reset();
         state.currentImageKey.clear();
     }
-    if(state.currentFilePath == filePath) {
+    if(samePath(state.currentFilePath, filePath)) {
         const bool preload = settings->usePreloader();
         if(!loadFileIndex(index, preload))
             if(index > 0)
@@ -1151,7 +1154,8 @@ bool Core::isCurrentFile(const QString &filePath) const {
 
     // findModelFileIndex 在精确命中失败时会按平台规则回退：Windows 上对 8.3
     // 短名/大小写做 canonical 映射，POSIX 上由 samePath 处理词法差异。
-    // 不能直接用 sameFile()：同一文件的两个符号链接是不同目录项，语义不同。
+    // 不能直接用 sameFile()：同一文件的两个符号链接是不同目录项，语义不同；
+    // 链接只要在模型里就会按精确键命中，只有非模型拼写才走上面的回退。
     QString modelPath;
     const int index = findModelFileIndex(*model, filePath, &modelPath);
     if(index >= 0)

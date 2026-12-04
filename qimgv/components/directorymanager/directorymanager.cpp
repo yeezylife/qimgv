@@ -814,6 +814,10 @@ void DirectoryManager::applyScanResult(std::vector<FSEntry> files, std::vector<F
     mLastCompareFunction = compareFunction();
     mLastDirCompareFunction = dirCompareFunction();
 
+    // ⭐ watcher 事件里的路径是磁盘枚举拼写。先让订阅方把当前图/缓存/pending
+    // 从用户拼写（大小写/8.3）锚到枚举路径，随后重放的事件才能命中同一文件。
+    emit scanApplied(path);
+
     // ⭐ 重放扫描期间缓冲的 watcher 事件。事件处理本身会 stat 校验磁盘状态，
     // 因此「扫描已包含的变化」会自然收敛为幂等操作。
     // 必须在 loaded 之前完成：否则 Core 可能先按过期列表打开首图/末图。

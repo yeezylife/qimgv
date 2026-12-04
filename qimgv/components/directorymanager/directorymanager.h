@@ -299,6 +299,10 @@ private slots:
     void onWatchPathOverflowed(const QString &directoryPath);
 
 signals:
+    // 扫描结果已替换列表（索引/排序状态已就绪），但扫描期间缓冲的 watcher
+    // 事件尚未重放。订阅方应先把用户拼写（大小写/8.3）的状态锚到枚举路径，
+    // 否则随后重放的同文件事件会因拼写不同而命中不了缓存/pending 解码。
+    void scanApplied(const QString &path);
     void loaded(const QString &path);
     void sortingChanged();
     void fileRemoved(QString filePath, int);

@@ -127,8 +127,9 @@ private:
     // 异步加载尚未完成/缓存已淘汰时返回 nullptr，调用方需自行处理。
     std::shared_ptr<Image> residentImage(const QString &filePath);
     std::shared_ptr<Image> currentImage();
-    // 加载/失败回调携带的可能是用户拼写（大小写/8.3/链接），先映射回模型条目
-    // 再判断是否当前图，避免重锚后回调被误判成别的文件。
+    // 加载/失败回调携带的可能是用户拼写（大小写/8.3/词法差异），先映射回
+    // 模型条目再判断是否当前图，避免重锚后回调被误判成别的文件。符号链接是
+    // 独立目录项：在模型里时按精确键命中，不会被 canonical 回退合并到目标。
     bool isCurrentFile(const QString &filePath) const;
     // 异步解码在途时，基于像素的动作无法执行：明确提示，避免静默丢失。
     void reportImageNotReady();
@@ -189,6 +190,7 @@ private slots:
     void jumpToLast();
     void onModelItemReady(const std::shared_ptr<Image>& img, const QString& path);
     void onModelItemUpdated(const QString& fileName);
+    void onModelListRebuilt();
     void onModelSortingChanged(SortingMode mode);
     void onToggleImageInfo();
     void onLoadFailed(const QString &path);

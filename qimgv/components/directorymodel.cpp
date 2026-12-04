@@ -34,6 +34,7 @@ DirectoryModel::DirectoryModel(QObject *parent)
     connect(&dirManager, &DirectoryManager::fileAdded, this, &DirectoryModel::onFileAdded);
     connect(&dirManager, &DirectoryManager::fileRenamed, this, &DirectoryModel::onFileRenamed);
     connect(&dirManager, &DirectoryManager::fileModified, this, &DirectoryModel::onFileModified);
+    connect(&dirManager, &DirectoryManager::scanApplied, this, &DirectoryModel::scanApplied);
     connect(&dirManager, &DirectoryManager::loaded, this, &DirectoryModel::loaded);
     connect(&dirManager, &DirectoryManager::sortingChanged, this, &DirectoryModel::onSortingChanged);
     connect(&loader, &Loader::loadFinished, this, &DirectoryModel::onImageReady);
@@ -243,15 +244,39 @@ void DirectoryModel::unload(const QString &filePath) {
 
 bool DirectoryModel::rekey(const QString &oldPath, const QString &newPath,
                            const std::shared_ptr<Image> &authoritative) {
-    const bool rekeyed = cache.rekey(oldPath, newPath, authoritative);
+    if(oldPath == newPath)
+        return true;
+
+    // 解码在途时，显示对象可能比这次解码旧：不要用它占住新键，否则晚到的新
+    // 像素会被 onImageReady() 的“缓存优先”分支挡掉。交给 rekeyPending() 把
+    // 登记与任务迁移到新键即可。
+    const bool loadPending = mPendingLoads.contains(oldPath)
+                             || mPendingLoads.contains(newPath);
+    const bool rekeyed = cache.rekey(oldPath, newPath,
+                                     loadPending ? nullptr : authoritative);
     if(rekeyed) {
         // 缓存里已有权威对象：旧键/新键上尚未完成的异步解码都已成为过期结果。
-        // 旧键缺失且无 authoritative 时保留登记：加载仍在途，结果到达后由
-        // Core::onModelItemReady() 完成重锚。
         discardLoad(oldPath);
         discardLoad(newPath);
+    } else {
+        // 旧键不在缓存：加载可能仍在途（也可能没有权威对象可回填）。把登记
+        // 与任务迁移到新键，结果到达后由 Core::onModelItemReady() 完成重锚。
+        rekeyPending(oldPath, newPath);
     }
     return rekeyed;
+}
+
+void DirectoryModel::rekeyPending(const QString &oldPath, const QString &newPath) {
+    if(oldPath == newPath || newPath.isEmpty() || !mPendingLoads.contains(oldPath))
+        return;
+
+    // 任务表改键成功才迁移登记：完成回调按任务身份送出结果，路径取任务表
+    // 当前键。新键已有任务时 rekeyTask() 会作废旧任务（槽同步撤销旧登记），
+    // 保留模型键上的任务；只有任务已结束这种异常窗口才保留旧登记。
+    if(!loader.rekeyTask(oldPath, newPath))
+        return;
+    mPendingLoads.remove(oldPath);
+    mPendingLoads.insert(newPath);
 }
 
 void DirectoryModel::discardLoad(const QString &filePath) {
@@ -260,13 +285,11 @@ void DirectoryModel::discardLoad(const QString &filePath) {
 }
 
 void DirectoryModel::discardAllLoads() {
-    // invalidate() 会同步 emit loadCancelled（本类槽会移除登记），逐条取头部
-    // 处理，避免遍历 QSet 期间被槽修改。
-    while(!mPendingLoads.isEmpty()) {
-        const QString path = *mPendingLoads.cbegin();
-        mPendingLoads.remove(path);
+    // 先整体摘出登记再逐条作废：invalidate() 会同步 emit loadCancelled，边遍历
+    // 边让槽修改 QSet 是未定义的行为。摘出快照后同样不依赖信号重入。
+    const QSet<QString> pending = std::exchange(mPendingLoads, QSet<QString>{});
+    for(const QString &path : pending)
         loader.invalidate(path);
-    }
 }
 
 bool DirectoryModel::loaderBusy() const {

@@ -285,6 +285,11 @@
         <translation>不能打开图片</translation>
     </message>
     <message>
+        <location filename="../../core.cpp" line="1137"/>
+        <source>Image is not ready yet</source>
+        <translation>图片尚未就绪</translation>
+    </message>
+    <message>
         <location filename="../../core.cpp" line="1175"/>
         <source>Can only print static images</source>
         <translation>只能打印静态图片</translation>

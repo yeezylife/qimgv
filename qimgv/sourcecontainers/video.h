@@ -15,7 +15,6 @@ public:
     int width() const override;
     QSize size() const override;
 
-public:
     bool save() override;
     bool save(QString destPath) override;
 

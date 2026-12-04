@@ -379,10 +379,13 @@ void Core::onModelLoaded() {
             // filePath() 校验归属是必须的：loadPath() 打开新文件时不重置 currentImg，
             // 翻页在途时它仍属于上一张，绝不能回填到当前路径。
             if(state.currentImg &&
-               sameFile(state.currentImg->filePath(), previousPath))
+               sameFile(state.currentImg->filePath(), previousPath)) {
                 model->rekey(previousPath, actualPath, state.currentImg);
-            else
+                // 显示对象的模型键随重锚更新：缓存淘汰后仍能按新键找回它。
+                state.currentImageKey = actualPath;
+            } else {
                 model->rekey(previousPath, actualPath);
+            }
             state.currentFilePath = actualPath;
         }
 
@@ -508,14 +511,19 @@ void Core::enableDocumentView() {
 }
 
 void Core::copyFileClipboard() {
-    if(model->isEmpty())
+    if(model->isEmpty() || state.currentFilePath.isEmpty())
         return;
 
-    auto img = currentImage();
-    if(!img)
+    QMimeData* mimeData = nullptr;
+    if(auto img = currentImage()) {
+        mimeData = getMimeDataForImage(img, TARGET_CLIPBOARD);
+    } else if(QFileInfo::exists(state.currentFilePath)) {
+        // 文件级操作不依赖像素：异步解码在途时仍按路径复制，避免快捷键无声失效。
+        mimeData = new QMimeData();
+        mimeData->setUrls({QUrl::fromLocalFile(state.currentFilePath)});
+    }
+    if(!mimeData)
         return;
-
-    QMimeData* mimeData = getMimeDataForImage(img, TARGET_CLIPBOARD);
 
     QByteArray gnomeFormat = QByteArray("copy\n").append(QUrl(mimeData->text()).toEncoded());
     mimeData->setData("x-special/gnome-copied-files", gnomeFormat);
@@ -709,8 +717,12 @@ QMimeData* Core::getMimeDataForImage(const std::shared_ptr<Image>& img,
     }
 
     // clipboard only
-    if (img->type() != VIDEO && target == TARGET_CLIPBOARD)
-        mimeData->setImageData(*img->getImage());
+    if (img->type() != VIDEO && target == TARGET_CLIPBOARD) {
+        // getImage() 可能为空（动画首帧未就绪、静态图解码失败）：仍保留文件 URL，
+        // 不能为了塞图片数据而解引用空指针。
+        if (const auto image = img->getImage(); image && !image->isNull())
+            mimeData->setImageData(*image);
+    }
 
     mimeData->setUrls({ QUrl::fromLocalFile(path) });
     return mimeData;
@@ -812,6 +824,7 @@ void Core::onFileRemoved(const QString& filePath, int index) {
         mw->closeImage();
         state.hasActiveImage = false;
         state.currentFilePath = "";
+        state.currentImageKey.clear();
     }
     if(state.currentFilePath == filePath) {
         const bool preload = settings->usePreloader();
@@ -1095,8 +1108,11 @@ void Core::showResizeDialog() {
     if(model->isEmpty())
         return;
     auto img = currentImage();
-    if(img)
-        mw->showResizeDialog(img->size());
+    if(!img) {
+        reportImageNotReady();
+        return;
+    }
+    mw->showResizeDialog(img->size());
 }
 
 // ---------------------------------------------------------------- image operations
@@ -1109,11 +1125,17 @@ std::shared_ptr<Image> Core::residentImage(const QString &filePath) {
         return img;
 
     // 缓存条目可能已被淘汰/缓存禁用，但当前显示的图仍由 state.currentImg
-    // 持有。用词法路径判定，避免把符号链接别名误认成链接目标（保存语义不同）。
-    if(state.currentImg && samePath(state.currentImg->filePath(), filePath))
+    // 持有。归属用 currentImageKey（模型键）判定：Image::mPath 保留用户加载
+    // 时的拼写，扫描重锚成 8.3/大小写/符号链接目标后不一定再相等。
+    if(state.currentImg && !state.currentImageKey.isEmpty()
+       && samePath(state.currentImageKey, filePath))
         return state.currentImg;
 
     return nullptr;
+}
+
+void Core::reportImageNotReady() {
+    mw->showMessage(tr("Image is not ready yet"), 2000);
 }
 
 std::shared_ptr<Image> Core::currentImage() {
@@ -1360,6 +1382,7 @@ void Core::reset() {
     state.currentFilePath = "";
     // 旧图不再对应当前路径：清掉引用，避免扫描/加载空窗期读到上一张的元数据
     state.currentImg.reset();
+    state.currentImageKey.clear();
     model->setDirectory("");
 }
 
@@ -1598,9 +1621,8 @@ void Core::nextImageSlideshow() {
                 return;
             }
         }
-        // ⭐ 异步加载：计时器改由 onModelItemReady 在图片就绪后重启。
-        // 若在这里 startSlideshowTimer()，其内部的 getImage() 会对未缓存的下一张
-        // 同步解码，等于把刚才省下的阻塞又加回来
+        // ⭐ 异步加载：计时器改由 onModelItemReady 在图片就绪后启动，
+        // 避免在目标尚未解码时提前开钟。
         loadFileIndex(newIndex, true);
     }
 }
@@ -1676,10 +1698,12 @@ void Core::onModelItemReady(const std::shared_ptr<Image>& img, const QString &pa
         // 缓存 entry 的键就是这条加载路径（Cache::insert 由目录模型显式给键），
         // 这里把键改到当前路径。rekey 以被改键的条目为准：目标键即使已被同一文件的
         // 另一次加载占用，也会被刚解码出的这份覆盖，保证 state.currentImg 与
-        // cachedImage(state.currentFilePath) 是同一个对象。
+        // cachedImage(state.currentFilePath) 是同一个对象。旧键若已被淘汰，
+        // img 作为 authoritative 直接回填规范键，避免同一张图再解码一次。
         if(path != state.currentFilePath)
-            model->rekey(path, state.currentFilePath);
+            model->rekey(path, state.currentFilePath, img);
         state.currentImg = img;
+        state.currentImageKey = state.currentFilePath;
         guiSetImage(img);
         emit firstImageReady();
         updateInfoString();

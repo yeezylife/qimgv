@@ -50,7 +50,6 @@ public:
     // 后台是否仍在解码：false 表示缓存已到末尾，此时缺帧就是真的不可用
     bool isDecoding() const;
 
-public:
     bool save() override;
     bool save(QString destPath) override;
 

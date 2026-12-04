@@ -15,6 +15,7 @@ public:
 
     using Image::save;
 
+    // 当前缓存帧；帧尚未解码时返回空。
     std::shared_ptr<const QImage> getImage() const override;
     int height() const override;
     int width() const override;
@@ -49,7 +50,7 @@ public:
     // 后台是否仍在解码：false 表示缓存已到末尾，此时缺帧就是真的不可用
     bool isDecoding() const;
 
-public slots:
+public:
     bool save() override;
     bool save(QString destPath) override;
 

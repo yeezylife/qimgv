@@ -11,7 +11,6 @@
 #include "utils/imagelib.h"
 
 class ImageStatic : public Image {
-    Q_OBJECT
     Q_DISABLE_COPY_MOVE(ImageStatic)
 
 public:
@@ -22,6 +21,7 @@ public:
     using Image::save;
 
     std::shared_ptr<const QImage> getSourceImage() const noexcept;
+    // 原图或编辑后的整帧。
     std::shared_ptr<const QImage> getImage() const noexcept override;
 
     // const 成员函数
@@ -35,8 +35,6 @@ public:
     bool discardEditedImage() noexcept;
     bool isEdited() const noexcept { return mEdited; }
 
-public slots:
-    void crop(QRect newRect);
     bool save() override;
     bool save(QString destPath) override;
 

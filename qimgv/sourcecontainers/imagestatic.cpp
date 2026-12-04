@@ -313,24 +313,3 @@ bool ImageStatic::discardEditedImage() noexcept {
     }
     return false;
 }
-
-void ImageStatic::crop(QRect newRect) {
-    const QImage &src = currentImage();
-
-    if (src.isNull() || !newRect.isValid()) {
-        return;
-    }
-
-    newRect = newRect.intersected(src.rect());
-    if (newRect.isEmpty()) {
-        return;
-    }
-
-    auto croppedImage = std::make_unique<QImage>(src.copy(newRect));
-
-    if (!croppedImage || croppedImage->isNull()) {
-        return;
-    }
-
-    setEditedImage(std::move(croppedImage));
-}

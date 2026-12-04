@@ -346,7 +346,7 @@ bool DirectoryModel::saveFile(const QString &filePath, const QString &destPath) 
     if(img->save(destPath)) {
         // 无论覆盖旧文件还是另存为新文件，都要登记目标状态：insertFileEntry()
         // 之后 watcher 的 ADDED/rename 可能晚于异步 loadPath() 到达，不登记会
-        // 让新文件刚解码进缓存就被当成外部修改再同步解码一次。
+        // 让新文件刚解码进缓存就被当成外部修改再触发一次重解码。
         //
         // 键统一在保存后取一次：目标可能到保存时才创建（此前目标不存在，
         // 对它调用 canonicalFilePath() 为空），也可能在解析后被外部删除/改名。
@@ -465,9 +465,9 @@ void DirectoryModel::onFileModified(const QString &filePath) {
         return;
     }
 
-    // 外部修改：让缓存失效并按需重载（这里仍保持同步，见异步重载计划）。
+    // 外部修改：让缓存失效并异步重载，避免 GUI 线程同步解码。
     if(cache.take(filePath))
-        load(filePath, false);
+        load(filePath);
 
     emit fileModified(filePath);
 }
@@ -512,19 +512,6 @@ bool DirectoryModel::isLoaded(const QString& filePath) const {
     return cache.contains(filePath);
 }
 
-std::shared_ptr<Image> DirectoryModel::getImageAt(int index) {
-    return getImage(filePathAt(index));
-}
-
-// returns cached image
-// if image is not cached, loads it in the main thread
-// for async access use loadAsync(), then catch onImageReady()
-std::shared_ptr<Image> DirectoryModel::getImage(const QString &filePath) {
-    if (auto img = cache.get(filePath))
-        return img;
-    return loader.load(filePath);
-}
-
 std::shared_ptr<Image> DirectoryModel::cachedImage(const QString &filePath) {
     return cache.get(filePath);
 }
@@ -543,7 +530,7 @@ void DirectoryModel::updateImage(const QString &filePath, const std::shared_ptr<
         emit imageUpdated(filePath);
 }
 
-void DirectoryModel::load(const QString &filePath, bool asyncHint) {
+void DirectoryModel::load(const QString &filePath) {
     if(!containsFile(filePath) || loader.isLoading(filePath))
         return;
 
@@ -552,25 +539,15 @@ void DirectoryModel::load(const QString &filePath, bool asyncHint) {
         return;
     }
 
-    if(asyncHint) {
-        loader.loadAsyncPriority(filePath);
-        return;
-    }
-
-    auto img = loader.load(filePath);
-    if(img) {
-        cache.insert(filePath, img);
-        emit imageReady(img, filePath);
-    } else {
-        emit loadFailed(filePath);
-    }
+    // 解码一律交给 Loader worker；GUI 线程只处理缓存命中和任务登记。
+    loader.loadAsyncPriority(filePath);
 }
 
 void DirectoryModel::reload(const QString &filePath) {
     if(cache.contains(filePath)) {
         cache.remove(filePath);
         dirManager.updateFileEntry(filePath);
-        load(filePath, false);
+        load(filePath);
     }
 }
 

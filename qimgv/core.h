@@ -120,6 +120,10 @@ private:
     bool saveFile(const QString &filePath, const QString &newPath);
     bool saveFile(const QString &filePath);
 
+    // 返回已驻留（缓存或当前显示中）的图片；绝不触发同步解码。
+    // 异步加载尚未完成/缓存已淘汰时返回 nullptr，调用方需自行处理。
+    std::shared_ptr<Image> residentImage(const QString &filePath);
+    std::shared_ptr<Image> currentImage();
     std::shared_ptr<ImageStatic> getEditableImage(const QString &filePath);
     const QList<QString> &currentSelection();
 
@@ -136,8 +140,11 @@ private:
             auto img = getEditableImage(path);
             if(!img)
                 continue;
+            const auto source = img->getImage();
+            if(!source)
+                continue;
 
-            QImage result = editFunc(*img->getImage(), as...);
+            QImage result = editFunc(*source, as...);
             
             // 优化：返回值安全移动，消除一次QImage拷贝
             img->setEditedImage(std::make_unique<QImage>(std::move(result)));
@@ -150,8 +157,8 @@ private:
             }
         }
         if(state.hasActiveImage) {
-            auto img = model->getImage(state.currentFilePath);
-            state.isEdited = img->isEdited();
+            auto img = currentImage();
+            state.isEdited = img && img->isEdited();
         }
         updateInfoString();
     }
@@ -224,7 +231,7 @@ private slots:
     void outputError(const FileOpResult &error) const;
     void showOpenDialog();
     void showInDirectory();
-    bool loadFileIndex(int index, bool async, bool preload);
+    bool loadFileIndex(int index, bool preload);
     void enableDocumentView();
     void toggleSlideshow();
     void onPlaybackFinished();

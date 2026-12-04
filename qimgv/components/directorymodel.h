@@ -13,7 +13,8 @@ public:
     explicit DirectoryModel(QObject *parent = nullptr);
     ~DirectoryModel();
     Scaler *scaler;
-    void load(const QString &filePath, bool asyncHint);
+    // 只发起异步解码；GUI 线程不再同步读盘。结果经 imageReady/loadFailed 返回。
+    void load(const QString &filePath);
     void preload(const QString &filePath);
     int fileCount() const;
     int dirCount() const;
@@ -39,9 +40,7 @@ public:
     bool setDirectory(const QString &path);
     void unload(int index);
     bool loaderBusy() const;
-    std::shared_ptr<Image> getImageAt(int index);
-    std::shared_ptr<Image> getImage(const QString &filePath);
-    // 仅查缓存，绝不触发解码（GUI 线程 resize/滚轮等高频路径使用）
+    // 仅查缓存，绝不触发解码（GUI 线程 resize/滚轮/编辑等路径统一使用）
     std::shared_ptr<Image> cachedImage(const QString &filePath);
     // notifyView=false：只刷新缓存字节，不 emit imageUpdated（另存为丢弃源文件
     // 编辑副本时避免先回退视图）。

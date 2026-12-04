@@ -3,17 +3,19 @@
 #include <QString>
 #include <QDebug>
 #include <memory>
-#include <QObject>
 #include "utils/imagelib.h"
 #include "utils/stuff.h"
 #include "sourcecontainers/documentinfo.h"
 
-class Image : public QObject {
-    Q_OBJECT
-
+class Image {
 public:
     explicit Image(std::unique_ptr<DocumentInfo> info);
-    
+
+    Image(const Image &) = delete;
+    Image &operator=(const Image &) = delete;
+    Image(Image &&) = delete;
+    Image &operator=(Image &&) = delete;
+
     // 【修改1】析构函数简化：使用 default，不再需要纯虚声明和类外定义
     // 既然类中已有其他纯虚函数，类本身就是抽象的，无需通过析构函数强制抽象
     virtual ~Image() = default;
@@ -50,6 +52,12 @@ public:
      }
 
     // --- 纯虚函数接口 ---
+    // 当前可显示的静帧快照：
+    //   ImageStatic : 原图或编辑后的整帧；
+    //   ImageAnimated: 当前缓存帧，帧尚未解码时可能为空；
+    //   Video       : 空图（视频由播放器渲染）。
+    // 返回的 shared_ptr 在调用方持有期间保证像素存活；调用方不得假设
+    // 它一定是整图或一定非空。
     virtual std::shared_ptr<const QImage> getImage() const = 0;
     virtual int height() const = 0;
     virtual int width() const = 0;

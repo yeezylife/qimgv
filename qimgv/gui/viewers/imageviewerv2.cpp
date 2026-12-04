@@ -943,12 +943,7 @@ void ImageViewerV2::showAnimation(const std::shared_ptr<ImageAnimated>& animatio
     update();
 }
 
-void ImageViewerV2::showImage(const QImage& image)
-{
-    showImage(QImage(image));
-}
-
-void ImageViewerV2::showImage(QImage&& image)
+void ImageViewerV2::showImage(QImage image)
 {
     // ⭐ 复用 reset() 清空旧图（含 viewport 位置重置与刷新），避免双份维护分叉
     reset();

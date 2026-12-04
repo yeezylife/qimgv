@@ -96,15 +96,14 @@ public slots:
     void toggleLockView();
     bool lockViewEnabled() const;
 
-    void showImage(const QImage& image);
-    void showImage(QImage&& image);
+    void showImage(QImage image);
     void showAnimation(const std::shared_ptr<ImageAnimated>& animation);
     void enableDrags();
     void disableDrags();
     void pauseResume();
 
 public:
-    // 只被 ViewerWidget 和本类直接调用（仓库内没有字符串式 connect）：
+    // 只被 ViewerWidget 直接调用（仓库内没有字符串式 connect）：
     // 保持普通成员函数，将来改签名就不会静默断开连接。
     // 静态图异步缩放结果：requestToken 用于丢弃快速切图/连续变焦后的过期结果。
     // token 为 0 或不匹配、帧为空、静态图尺寸不符时直接返回（no-op）；

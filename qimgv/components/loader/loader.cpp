@@ -48,6 +48,8 @@ void Loader::clearTasks() {
         if (runnable->tryCancel()) {
             // CAS 成功：任务尚未启动，已被取消 → 移出哈希，转由归置区持有到下次 clearTasks/析构批量释放
             cancelled.append(it.key());
+            // 有意拷贝而非 move：push_back 若抛异常，哈希条目仍保持完整，
+            // 不会留下 moved-from 的空 shared_ptr 供后续遍历解引用。
             mCancelledHolders.push_back(it.value());
             it.remove();
         }
@@ -63,10 +65,11 @@ void Loader::invalidate(const QString &path) {
     // take() 一次查找并摘出任务，局部 shared_ptr 接管任务表的引用（不存在时为空）。
     // 任务已离开任务表，同一路径可以立即重新提交，不会被旧任务挡住。
     if(auto runnable = tasks.take(path))
-        cancelTask(path, std::move(runnable));
+        discardTask(path, std::move(runnable));
 }
 
-void Loader::cancelTask(const QString &path, std::shared_ptr<LoaderRunnable> runnable) {
+void Loader::discardTask(const QString &path, std::shared_ptr<LoaderRunnable> runnable) {
+    Q_ASSERT(runnable);
     if(mPriorityPath == path)
         mPriorityPath.clear();
     // 运行中的任务无法停止，只能让完成事件按任务身份丢弃；排队中的移入归置区。
@@ -88,11 +91,11 @@ Loader::RekeyResult Loader::rekeyTask(const QString &oldPath, const QString &new
     // 后续 watcher 事件能找到的，旧拼写任务直接作废。
     if(tasks.contains(newPath)) {
         // 旧任务若是当前图，优先级必须随存活任务转移，否则存活任务的结果
-        // 会在 onLoadFinished() 里因代际过期被丢弃。
-        const bool wasPriority = mPriorityPath == oldPath;
-        cancelTask(oldPath, std::move(runnable));
-        if(wasPriority)
+        // 会在 onLoadFinished() 里因代际过期被丢弃。先转移再作废，同步的
+        // loadCancelled 处理器不会看到短暂的空优先级。
+        if(mPriorityPath == oldPath)
             mPriorityPath = newPath;
+        discardTask(oldPath, std::move(runnable));
         return RekeyResult::KeptExisting;
     }
 

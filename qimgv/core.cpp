@@ -40,6 +40,24 @@ int findModelFileIndex(const DirectoryModel &model, const QString &path,
                     *actualPath = model.filePathAt(canonicalIndex);
                 return canonicalIndex;
             }
+
+            // 模型键沿用扫描目录的原始拼写：目录若是 8.3 短名，canonical
+            // 前缀与索引不一致。canonical 已把文件名还原成长拼写，先用它
+            // 廉价筛出同名候选，再对少量候选做一次 canonical 确认。
+            const QString canonicalName = QFileInfo(canonical).fileName();
+            const int count = model.fileCount();
+            for (int i = 0; i < count; ++i) {
+                const QString &candidate = model.filePathAt(i);
+                const qsizetype separator = candidate.lastIndexOf(QLatin1Char('/'));
+                const QStringView candidateName = QStringView(candidate).mid(separator + 1);
+                if(candidateName.compare(QStringView(canonicalName), Qt::CaseInsensitive) != 0)
+                    continue;
+                if(samePath(QFileInfo(candidate).canonicalFilePath(), canonical)) {
+                    if (actualPath)
+                        *actualPath = candidate;
+                    return i;
+                }
+            }
         }
     }
 
@@ -352,9 +370,10 @@ void Core::syncRandomizer() {
     }
 }
 
-// 扫描结果已替换列表、扫描期间缓冲的 watcher 事件尚未重放。必须先把当前图
+// 扫描结果替换列表后、扫描期间缓冲的 watcher 事件重放前，必须先把当前图
 // 从用户拼写锚到枚举路径：watcher 事件用的是磁盘枚举拼写（大小写/8.3），
 // 直接重放会命中不了缓存键和 pending 解码，晚到的旧像素会覆盖外部修改。
+// onModelLoaded() 在重放后再补调一次，覆盖重放期间才进入模型的条目。
 void Core::onModelListRebuilt() {
     const QString previousPath = state.currentFilePath;
     if(previousPath.isEmpty())
@@ -390,7 +409,11 @@ void Core::onModelLoaded() {
         return;
     }
 
-    // 当前图已由 onModelListRebuilt() 在 watcher 事件重放前锚到枚举路径。
+    // watcher 事件重放可能新增/改名当前条目（例如扫描快照漏掉的原子替换）：
+    // scanApplied 的预重锚看不到这些变化，loaded 后幂等补一次。
+    onModelListRebuilt();
+
+    // 当前图已由 onModelListRebuilt() 锚到枚举路径。
     // 首次打开时扫描尚未完成，loadFileIndex() 看到的邻图为空，这里补一次
     // 预加载；loader 按路径去重，重扫/排序不会重复提交任务。
     if(!state.currentFilePath.isEmpty() && settings->usePreloader()
@@ -806,7 +829,7 @@ FileOpResult Core::removeFile(const QString& filePath, bool trash) {
 
     bool reopen = false;
     std::shared_ptr<Image> img;
-    if(state.currentFilePath == filePath) {
+    if(samePath(state.currentFilePath, filePath)) {
         img = currentImage();
         if(img && (img->type() == ANIMATED || img->type() == VIDEO)) {
             mw->closeImage();
@@ -1152,14 +1175,16 @@ bool Core::isCurrentFile(const QString &filePath) const {
     if(!model || filePath.isEmpty() || state.currentFilePath.isEmpty())
         return false;
 
-    // findModelFileIndex 在精确命中失败时会按平台规则回退：Windows 上对 8.3
-    // 短名/大小写做 canonical 映射，POSIX 上由 samePath 处理词法差异。
+    // 回调路径和当前路径都可能保留用户拼写（大小写/8.3/词法差异）。两者都能
+    // 映射到模型条目时按条目身份比较，避免同一文件因拼写不同被当成两个文件；
     // 不能直接用 sameFile()：同一文件的两个符号链接是不同目录项，语义不同；
-    // 链接只要在模型里就会按精确键命中，只有非模型拼写才走上面的回退。
-    QString modelPath;
-    const int index = findModelFileIndex(*model, filePath, &modelPath);
-    if(index >= 0)
-        return samePath(modelPath, state.currentFilePath);
+    // 链接只要在模型里就会按精确键命中，只有非模型拼写才走 canonical 回退。
+    const int fileIndex = findModelFileIndex(*model, filePath, nullptr);
+    if(fileIndex >= 0) {
+        const int currentIndex = findModelFileIndex(*model, state.currentFilePath, nullptr);
+        if(currentIndex >= 0)
+            return currentIndex == fileIndex;
+    }
     return samePath(filePath, state.currentFilePath);
 }
 

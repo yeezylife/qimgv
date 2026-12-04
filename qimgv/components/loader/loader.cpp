@@ -86,7 +86,12 @@ bool Loader::rekeyTask(const QString &oldPath, const QString &newPath) {
     // newPath 已有任务（同一文件的另一种拼写/重复解码）：模型键上的那个才是
     // 后续 watcher 事件能找到的，旧拼写任务直接作废。
     if(tasks.contains(newPath)) {
+        // 旧任务若是当前图，优先级必须随存活任务转移，否则存活任务的结果
+        // 会在 onLoadFinished() 里因代际过期被丢弃。
+        const bool wasPriority = mPriorityPath == oldPath;
         invalidate(oldPath);
+        if(wasPriority)
+            mPriorityPath = newPath;
         return false;
     }
 

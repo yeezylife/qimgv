@@ -275,6 +275,9 @@ void DirectoryModel::rekeyPending(const QString &oldPath, const QString &newPath
     // 保留模型键上的任务；只有任务已结束这种异常窗口才保留旧登记。
     if(!loader.rekeyTask(oldPath, newPath))
         return;
+    // 目标键上可能残留旧访问/旧拼写的缓存条目；它会在 onImageReady() 的
+    // 缓存优先分支挡住刚落地的像素。解码已改挂到目标键，先腾出键位。
+    cache.remove(newPath);
     mPendingLoads.remove(oldPath);
     mPendingLoads.insert(newPath);
 }
@@ -309,6 +312,7 @@ void DirectoryModel::onImageReady(const std::shared_ptr<Image> &img, const QStri
 
     // 极端情况下登记仍在但缓存已有条目（例如期间发生过直接写入）：以缓存为准，
     // 但仍把当前像素交给订阅方，避免等待中的导航收不到 imageReady。
+    // 扫描重锚迁移在途解码时已先清掉目标键，不会在这里命中旧拼写的像素。
     if(auto cached = cache.get(path)) {
         emit imageReady(cached, path);
         return;

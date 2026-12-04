@@ -107,10 +107,9 @@ public:
     // 只被 ViewerWidget 和本类直接调用（仓库内没有字符串式 connect）：
     // 保持普通成员函数，将来改签名就不会静默断开连接。
     // 静态图异步缩放结果：requestToken 用于丢弃快速切图/连续变焦后的过期结果。
-    // 返回 true 表示帧已换入并已发出 imageGeometryChanged，
-    // false 表示过期/尺寸不匹配被丢弃。
-    bool setScaledImage(const QImage& newFrame, quint64 requestToken);
-    bool setScaledImage(QImage&& newFrame, quint64 requestToken);
+    // 只有帧真正换入时才发出 imageGeometryChanged；过期/尺寸不匹配的结果被丢弃。
+    void setScaledImage(const QImage& newFrame, quint64 requestToken);
+    void setScaledImage(QImage&& newFrame, quint64 requestToken);
 
 signals:
     void scalingRequested(QSize size, quint64 requestToken);

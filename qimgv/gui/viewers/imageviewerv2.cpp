@@ -1008,22 +1008,22 @@ void ImageViewerV2::closeImage()
     reset();
 }
 
-bool ImageViewerV2::setScaledImage(const QImage& newFrame, quint64 requestToken)
+void ImageViewerV2::setScaledImage(const QImage& newFrame, quint64 requestToken)
 {
-    return setScaledImage(QImage(newFrame), requestToken);
+    setScaledImage(QImage(newFrame), requestToken);
 }
 
-bool ImageViewerV2::setScaledImage(QImage&& newFrame, quint64 requestToken)
+void ImageViewerV2::setScaledImage(QImage&& newFrame, quint64 requestToken)
 {
     // A token of 0 means "no request", and a different token means the image or
     // zoom changed while the worker was running: never let that old result
     // overwrite the current picture.
     if (requestToken == 0 || requestToken != mActiveScalingRequest)
-        return false;
+        return;
     if (newFrame.isNull())
-        return false;
+        return;
     if (!movie && newFrame.size() != scaledSizeR())
-        return false;
+        return;
 
     mDisplayImage = std::move(newFrame);
     mDisplayingScaled = true;
@@ -1033,7 +1033,6 @@ bool ImageViewerV2::setScaledImage(QImage&& newFrame, quint64 requestToken)
     // 缩放帧换入后显示尺寸可能按整数像素变化；通知由几何所有者统一发出，
     // 调用方（ViewerWidget）不需要再补发。
     emit imageGeometryChanged();
-    return true;
 }
 
 void ImageViewerV2::swapToOriginalImage()

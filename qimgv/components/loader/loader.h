@@ -26,9 +26,16 @@ public:
     // 作废后同一路径可以立即重新提交，不会被旧任务挡住。
     void invalidate(const QString &path);
     // 把 oldPath 的任务改挂到 newPath（目录扫描后用户拼写 → 枚举路径）。
-    // 任务仍在跑时完成回调按任务身份识别，结果会以新键路径送出；newPath 已有
-    // 任务时（同一文件的重复解码）丢弃旧任务，保留模型键那个。
-    bool rekeyTask(const QString &oldPath, const QString &newPath);
+    // 任务仍在跑时完成回调按任务身份识别，结果会以新键路径送出。
+    // newPath 已有任务时（同一文件的重复解码）丢弃旧任务，保留模型键那个。
+    enum class RekeyResult {
+        Migrated,     // 任务已改挂到 newPath
+        KeptExisting, // newPath 已有任务：作废旧任务，保留模型键上的任务
+        NoTask        // oldPath 没有在途任务（已完成/已作废）
+    };
+    // Migrated/KeptExisting 都保证 newPath 上仍有存活任务，后者的
+    // invalidate(oldPath) 会同步 emit loadCancelled。
+    RekeyResult rekeyTask(const QString &oldPath, const QString &newPath);
     
     bool isBusy() const;
     bool isLoading(const QString &path);

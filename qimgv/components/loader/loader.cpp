@@ -68,9 +68,34 @@ void Loader::invalidate(const QString &path) {
     // 先从任务表移除：运行中的 worker 无法停止，但它完成后的回调会因任务身份
     // 不再匹配而被丢弃；同一路径随后可以立即重新提交，不会被旧任务挡住。
     tasks.erase(it);
+    if(mPriorityPath == path)
+        mPriorityPath.clear();
     if(runnable->tryCancel())
         mCancelledHolders.push_back(runnable); // 尚未启动：结果不会再产生
     emit loadCancelled(path);
+}
+
+bool Loader::rekeyTask(const QString &oldPath, const QString &newPath) {
+    if(oldPath == newPath || newPath.isEmpty())
+        return false;
+
+    auto it = tasks.find(oldPath);
+    if(it == tasks.end())
+        return false;
+
+    // newPath 已有任务（同一文件的另一种拼写/重复解码）：模型键上的那个才是
+    // 后续 watcher 事件能找到的，旧拼写任务直接作废。
+    if(tasks.contains(newPath)) {
+        invalidate(oldPath);
+        return false;
+    }
+
+    const std::shared_ptr<LoaderRunnable> runnable = it.value();
+    tasks.erase(it);
+    tasks.insert(newPath, runnable);
+    if(mPriorityPath == oldPath)
+        mPriorityPath = newPath;
+    return true;
 }
 
 bool Loader::isBusy() const {
@@ -108,14 +133,19 @@ void Loader::doLoadAsync(QThreadPool *targetPool, const QString &path, quint64 g
     targetPool->start(runnable.get());
 }
 
-void Loader::onLoadFinished(const std::shared_ptr<Image> &image, const QString &path,
-                            quint64 generation,
+void Loader::onLoadFinished(const std::shared_ptr<Image> &image, quint64 generation,
                             const std::shared_ptr<LoaderRunnable> &runnable) {
-    // 只处理仍挂在任务表上的那个任务：invalidate() 会把运行中的任务提前移出，
-    // 之后同一路径可能已经有一个新任务，旧任务的结果不能删掉/覆盖它。
-    auto it = tasks.find(path);
-    if(it == tasks.end() || it.value() != runnable)
-        return;
+    // 任务可能已被 rekeyTask() 改到枚举路径，完成事件里不再携带可信路径：
+    // 只按任务身份查找，结果路径以任务表当前键为准。
+    auto it = tasks.begin();
+    for(; it != tasks.end(); ++it) {
+        if(it.value() == runnable)
+            break;
+    }
+    if(it == tasks.end())
+        return; // 已作废/被替换：结果不能删掉或覆盖同路径的新任务
+
+    const QString path = it.key();
     tasks.erase(it);
     // ⭐ 过期 preload 直接丢弃：不进缓存、不 emit imageReady，避免挤掉有用条目
     const quint64 current = mGeneration.load(std::memory_order_relaxed);

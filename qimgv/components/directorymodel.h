@@ -54,7 +54,9 @@ public:
     // 被改键的对象是权威对象：新键若属于另一对象（同一文件的另一次加载），会被它覆盖，
     // 保证成功后 cachedImage(newPath) 命中的就是当前显示的那个对象，不会留下两份条目。
     // 旧键已被淘汰时用 authoritative（调用方仍持有、且确认属于该路径的对象）回填，
-    // 不重新解码；authoritative 为空则返回 false（加载仍在途，等 onModelItemReady 补）。
+    // 不重新解码；但若有解码在途，显示对象可能比它旧，此时不用它占住新键，
+    // 而是把 pending 登记与 Loader 任务迁移到 newPath（rekeyPending）。
+    // authoritative 为空且无 pending 时返回 false（等待 onModelItemReady 补）。
     bool rekey(const QString &oldPath, const QString &newPath,
                const std::shared_ptr<Image> &authoritative = nullptr);
     const QString directoryPath() const;
@@ -77,6 +79,9 @@ signals:
     void fileRenamed(const QString &fromPath, int indexFrom, const QString &toPath, int indexTo);
     void fileAdded(QString filePath);
     void fileModified(QString filePath);
+    // 目录扫描完成、列表已替换但尚未重放扫描期间 watcher 事件：Core 应在
+    // 这里把当前图/缓存/pending 从用户拼写锚到枚举路径，随后的事件才能命中。
+    void scanApplied(const QString &directoryPath);
     void loaded(QString filePath);
     void loadFailed(const QString &path);
     void sortingChanged(SortingMode);
@@ -104,14 +109,17 @@ private:
     quint64 mSelfWriteSerial = 0;
     bool isExpectedSelfWrite(const QString &path);
 
-    // 已提交给 Loader、尚未回调的路径。本地更新（编辑/保存/rekey）、删除/改名
-    // 或切换目录会撤销登记并作废对应 Loader 任务，晚到的异步结果随即被丢弃 ——
-    // 否则它会覆盖用户编辑，或把已不存在的条目重新写回缓存。
+    // 已提交给 Loader、尚未回调的路径。本地更新（编辑/保存）、删除/改名或
+    // 切换目录会撤销登记并作废对应 Loader 任务；扫描重锚只把登记迁移到枚举
+    // 路径，让随后重放的 watcher 事件仍能找到同一文件的在途解码。晚到的结果
+    // 若未登记（或任务身份不匹配）则被丢弃，不会覆盖用户编辑或复活已移除条目。
     QSet<QString> mPendingLoads;
     // 撤销单条/全部待处理登记，并让 Loader 丢弃对应任务（排队取消、运行中结果
     // 作废）。作废后同一路径可以立即重新提交解码。
     void discardLoad(const QString &filePath);
     void discardAllLoads();
+    // 把 pending 登记与 Loader 任务从用户拼写迁移到目录枚举路径。
+    void rekeyPending(const QString &oldPath, const QString &newPath);
     // priority=true 供翻页/显式重载等用户等待的路径；false 供 preload 与
     // watcher 触发的后台刷新，避免抢占或取消 priority 通道上的任务。
     void scheduleDecode(const QString &filePath, bool priority);

@@ -3,6 +3,7 @@
 #include "utils/pathutils.h"
 #include <QDateTime>
 #include <QScopeGuard>
+#include <QScopedValueRollback>
 #include <QTimer>
 #include <utility>
 
@@ -540,6 +541,11 @@ void DirectoryModel::onFileAdded(const QString &filePath) {
 }
 
 void DirectoryModel::onFileModified(const QString &filePath) {
+    // reload() 自己刷新元数据产生的信号：重载马上会按新内容重新解码，
+    // 不能再外发触发订阅方 reload()（会递归/重复提交）。
+    if(mReloadInProgress)
+        return;
+
     if(mSelfWrite) {
         // 同步 updateFileEntry() 发出的信号：缓存已是最终像素。
         emit fileModified(filePath);
@@ -668,11 +674,14 @@ void DirectoryModel::reload(const QString &filePath) {
         return;
 
     // 用户显式重载：即使条目已被淘汰/缓存禁用也要重新调度，且要能压过在途的
-    // 旧解码。先作废旧任务再刷新元数据；updateFileEntry() 同步发出的 fileModified
-    // 此时缓存与登记都已清空，不会在 onFileModified() 里重复提交任务。
+    // 旧解码。先作废旧任务再刷新元数据；刷新期间 mReloadInProgress 会吞掉
+    // updateFileEntry() 同步发出的 fileModified，重载本身随后会提交新的解码。
     discardLoad(filePath);
     cache.remove(filePath);
-    dirManager.updateFileEntry(filePath);
+    {
+        QScopedValueRollback<bool> reloadGuard(mReloadInProgress, true);
+        dirManager.updateFileEntry(filePath);
+    }
     scheduleDecode(filePath, true);
 }
 

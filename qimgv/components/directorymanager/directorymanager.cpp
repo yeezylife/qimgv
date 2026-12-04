@@ -1085,6 +1085,12 @@ bool DirectoryManager::renameDirEntryBatch(const QString &oldPath, const QString
     return true;
 }
 
+void DirectoryManager::notifyFallbackFileRenamed(const QString &oldPath, const QString &newPath) {
+    const int newIndex = indexOfFile(newPath);
+    if(newIndex >= 0)
+        emit fileRenamed(oldPath, -1, newPath, newIndex);
+}
+
 void DirectoryManager::renameFileEntry(const FilePath& oldFilePath, const FileName& newFileName) {
     // ⭐ 单条重命名走批量内核，保证与 processPendingRenames 同一语义（索引区间更新也在内核里）
     FileRenameEmit emitInfo;
@@ -1101,6 +1107,13 @@ void DirectoryManager::renameFileEntry(const FilePath& oldFilePath, const FileNa
             insertFileEntry(p);
         for(const auto &r : extraRemoves)
             emit fileRemoved(r.first, r.second);
+
+        // 旧路径不在列表里时内核只登记了目标（extraAdds/extraRefresh），
+        // 与重放 fallback 一样补发改名通知，让 Core 跟随当前图。
+        if(!extraAdds.isEmpty())
+            notifyFallbackFileRenamed(oldFilePath.value, extraAdds.first());
+        else if(!extraRefresh.isEmpty())
+            notifyFallbackFileRenamed(oldFilePath.value, extraRefresh.first());
         return;
     }
     // 索引映射已在 renameFileEntryBatch 内按影响区间更新，无需整表 rebuild
@@ -1361,11 +1374,20 @@ void DirectoryManager::processPendingRenames(const QVector<QPair<QString, QStrin
     if(renames.isEmpty())
         return;
 
+    // 链式改名 a→b→c 的中间名 b 在磁盘上已经不存在。fallback 解析目标时
+    // 若发现 b 在更晚的位置还会作为旧路径被改名，说明它只是链的中间名，
+    // 直接取链尾；只沿时间在后的 link 前进，同路径被重新占用（交换/改回）
+    // 时自然停在正确的一站。仍在模型里的旧路径继续逐条套用，保持覆盖语义。
+    QHash<QString, int> renameIndex;
+    renameIndex.reserve(renames.size());
+    for(int i = 0; i < renames.size(); ++i)
+        renameIndex.insert(renames.at(i).first, i);
+
     // ⭐ 逐条即时更新（文件重命名还需 emit），保证索引与视图增量一致（链式 rename 依赖新鲜索引）；
     // 批量内核只刷新受影响区间，不再每条重命名都整表 rebuild
-    for(const auto &r : renames) {
-        const QString &oldPath = r.first;
-        const QString &newName = r.second;
+    for(int i = 0; i < renames.size(); ++i) {
+        const QString &oldPath = renames.at(i).first;
+        const QString &newName = renames.at(i).second;
 
         // ⭐ 优先用已有索引判断（避免文件系统时序问题）
         if(containsDir(oldPath)) {
@@ -1393,26 +1415,34 @@ void DirectoryManager::processPendingRenames(const QVector<QPair<QString, QStrin
         }
 
         // ⭐ fallback 单次 QFileInfo 复用，避免 isDir+isFile 两次 stat。
-        // 新路径由事件自身的旧路径推导，不依赖 watcher 当前路径（扫描重放时更稳）
-        const QString newPath = QDir(QFileInfo(oldPath).absolutePath()).filePath(newName);
+        // 新路径由事件自身的旧路径推导，不依赖 watcher 当前路径（扫描重放时更稳）。
+        // 目标名在更晚的位置还会被改名时，沿链取最终名，避免中间名已消失而漏掉。
+        int targetIndex = i;
+        QString targetName = newName;
+        while(true) {
+            const auto next = renameIndex.constFind(targetName);
+            if(next == renameIndex.cend() || *next <= targetIndex)
+                break;
+            targetIndex = *next;
+            targetName = renames.at(targetIndex).second;
+        }
+        const QString newPath = QDir(QFileInfo(oldPath).absolutePath()).filePath(targetName);
         const QFileInfo fi(newPath);
         if(!fi.exists())
             continue;
         if(fi.isDir()) {
             insertDirEntry(newPath);
         } else if(fi.isFile()) {
-            int newIndex = indexOfFile(newPath);
-            if(newIndex >= 0) {
+            if(indexOfFile(newPath) >= 0) {
                 // rename 覆盖已存在文件：目标路径的缓存像素可能已过期。
                 updateFileEntry(newPath, fi, true);
-            } else if(insertFileEntry(newPath)) {
-                newIndex = indexOfFile(newPath);
+            } else {
+                insertFileEntry(newPath);
             }
             // 旧路径不在扫描列表里（快照漏掉/已被移除）时走不到上面的
             // renameFileEntryBatch，但“当前图被改名”的语义仍要送达订阅方，
             // 否则 Core 会把它当成文件消失并关掉视图。fromIndex 如实给 -1。
-            if(newIndex >= 0)
-                emit fileRenamed(oldPath, -1, newPath, newIndex);
+            notifyFallbackFileRenamed(oldPath, newPath);
         }
     }
 }

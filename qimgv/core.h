@@ -147,6 +147,9 @@ private:
     // 模型条目再判断是否当前图，避免重锚后回调被误判成别的文件。符号链接是
     // 独立目录项：在模型里时按精确键命中，不会被 canonical 回退合并到目标。
     bool isCurrentFile(const QString &filePath) const;
+    // 路径是否指向“扫描快照漏掉、等待 watcher 恢复”的当前图。标记保存的是
+    // 用户拼写，事件路径可能是 8.3/大小写变体，需要按平台规则比较。
+    bool isScanMissedCurrentPath(const QString &filePath) const;
     // 异步解码在途时，基于像素的动作无法执行：明确提示，避免静默丢失。
     void reportImageNotReady();
     std::shared_ptr<ImageStatic> getEditableImage(const QString &filePath);

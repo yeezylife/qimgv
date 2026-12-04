@@ -100,6 +100,10 @@ private:
     // fileModified，但这个变更的最终像素已经在缓存对象里，不能按外部修改把
     // 条目丢掉再重新解码一遍。
     bool mSelfWrite = false;
+    // reload() 自己刷新元数据时置位：这次刷新只是为即将开始的重解码服务，
+    // 不能把同步 fileModified 再转发给订阅方，否则 Core 的“加载失败后按
+    // MODIFY 重试”会在 reload() 的调用栈里再次 reload()。
+    bool mReloadInProgress = false;
     // QSaveFile 提交后 watcher 还会异步补 modify/add/remove 事件。不能只按
     // 路径判断来源，否则窗口期内真正的外部修改会被吞掉；记录保存后的
     // size+mtime，事件到达时文件状态仍一致才认为是本次保存。

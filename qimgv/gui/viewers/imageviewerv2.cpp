@@ -1008,12 +1008,7 @@ void ImageViewerV2::closeImage()
     reset();
 }
 
-void ImageViewerV2::setScaledImage(const QImage& newFrame, quint64 requestToken)
-{
-    setScaledImage(QImage(newFrame), requestToken);
-}
-
-void ImageViewerV2::setScaledImage(QImage&& newFrame, quint64 requestToken)
+void ImageViewerV2::setScaledImage(QImage newFrame, quint64 requestToken)
 {
     // A token of 0 means "no request", and a different token means the image or
     // zoom changed while the worker was running: never let that old result

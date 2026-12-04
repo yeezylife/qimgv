@@ -9,12 +9,13 @@ class Video : public Image {
 public:
     Video(std::unique_ptr<DocumentInfo> _info);
 
+    // 视频帧由播放器渲染，这里始终返回空图。
     std::shared_ptr<const QImage> getImage() const override;
     int height() const override;
     int width() const override;
     QSize size() const override;
 
-public slots:
+public:
     bool save() override;
     bool save(QString destPath) override;
 

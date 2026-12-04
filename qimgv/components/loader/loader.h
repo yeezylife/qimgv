@@ -17,7 +17,7 @@ public:
     explicit Loader();
     ~Loader();
 
-    std::shared_ptr<Image> load(const QString &path);
+    // 只提供异步加载：同步入口会让 GUI 线程直接解码大图。
     void loadAsyncPriority(const QString &path);
     void loadAsync(const QString &path);
     void clearTasks();

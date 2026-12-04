@@ -409,7 +409,7 @@ void Core::openPendingImage() {
     if(model->fileCount() > 0) {
         const int index = (pending == PendingOpen::Last) ? model->fileCount() - 1 : 0;
         // 兜底：即使索引异常也要发 firstImageReady，否则命令行启动时主窗口不显示
-        if(!loadFileIndex(index, true, settings->usePreloader()))
+        if(!loadFileIndex(index, settings->usePreloader()))
             emit firstImageReady();
     } else {
         emit firstImageReady();
@@ -511,7 +511,11 @@ void Core::copyFileClipboard() {
     if(model->isEmpty())
         return;
 
-    QMimeData* mimeData = getMimeDataForImage(model->getImage(selectedPath()), TARGET_CLIPBOARD);
+    auto img = currentImage();
+    if(!img)
+        return;
+
+    QMimeData* mimeData = getMimeDataForImage(img, TARGET_CLIPBOARD);
 
     QByteArray gnomeFormat = QByteArray("copy\n").append(QUrl(mimeData->text()).toEncoded());
     mimeData->setData("x-special/gnome-copied-files", gnomeFormat);
@@ -633,7 +637,7 @@ void Core::onDraggedOut() {
     if (state.currentFilePath.isEmpty() || !model->containsFile(state.currentFilePath))
         return;
 
-    auto img = model->getImage(state.currentFilePath);
+    auto img = currentImage();
     if (!img)
         return;
 
@@ -789,7 +793,7 @@ FileOpResult Core::removeFile(const QString& filePath, bool trash) {
     bool reopen = false;
     std::shared_ptr<Image> img;
     if(state.currentFilePath == filePath) {
-        img = model->getImage(filePath);
+        img = currentImage();
         if(img && (img->type() == ANIMATED || img->type() == VIDEO)) {
             mw->closeImage();
             reopen = true;
@@ -811,9 +815,9 @@ void Core::onFileRemoved(const QString& filePath, int index) {
     }
     if(state.currentFilePath == filePath) {
         const bool preload = settings->usePreloader();
-        if(!loadFileIndex(index, true, preload))
+        if(!loadFileIndex(index, preload))
             if(index > 0)
-                loadFileIndex(index - 1, true, preload);
+                loadFileIndex(index - 1, preload);
     }
     updateInfoString();
 }
@@ -825,7 +829,7 @@ void Core::onFileRenamed(const QString& fromPath, int /*indexFrom*/, const QStri
        || samePath(state.currentFilePath, toPath)) {
         // 外部 rename 覆盖当前图时，DirectoryModel 已失效 toPath 缓存；
         // 只监听 fromPath 会让视图停留在旧像素，必须按最终索引重载。
-        loadFileIndex(indexTo, true, settings->usePreloader());
+        loadFileIndex(indexTo, settings->usePreloader());
     }
 }
 
@@ -837,7 +841,7 @@ void Core::onFileAdded(const QString& filePath) {
     // 扫描结束时会先重放缓冲的 watcher 事件，这里不能抢先打开第一张。
     if(state.pendingOpen == PendingOpen::None
        && model->fileCount() == 1 && state.currentFilePath.isEmpty())
-        loadFileIndex(0, true, settings->usePreloader());
+        loadFileIndex(0, settings->usePreloader());
 }
 
 void Core::onFileModified(const QString& filePath) {
@@ -1033,6 +1037,8 @@ void Core::moveCurrentFile(const QString& destDirectory) {
     if(model->isEmpty())
         return;
     mw->setUpdatesEnabled(false);
+    // 先持有当前显示对象：closeImage() 只清视图，移动失败时要恢复原图。
+    auto previousImage = currentImage();
     mw->closeImage();
     FileOpResult result = FileOpResult::NOTHING_TO_DO;
     model->moveFileTo(selectedPath(), destDirectory, false, result);
@@ -1043,7 +1049,7 @@ void Core::moveCurrentFile(const QString& destDirectory) {
             model->moveFileTo(selectedPath(), destDirectory, true, result);
     }
     if(result != FileOpResult::SUCCESS) {
-        guiSetImage(model->getImage(selectedPath()));
+        guiSetImage(previousImage);
         updateInfoString();
         if(result != FileOpResult::DESTINATION_FILE_EXISTS)
             outputError(result);
@@ -1088,15 +1094,34 @@ void Core::requestSavePath() {
 void Core::showResizeDialog() {
     if(model->isEmpty())
         return;
-    auto img = model->getImage(selectedPath());
+    auto img = currentImage();
     if(img)
         mw->showResizeDialog(img->size());
 }
 
 // ---------------------------------------------------------------- image operations
 
+std::shared_ptr<Image> Core::residentImage(const QString &filePath) {
+    if(!model || filePath.isEmpty())
+        return nullptr;
+
+    if(auto img = model->cachedImage(filePath))
+        return img;
+
+    // 缓存条目可能已被淘汰/缓存禁用，但当前显示的图仍由 state.currentImg
+    // 持有。用词法路径判定，避免把符号链接别名误认成链接目标（保存语义不同）。
+    if(state.currentImg && samePath(state.currentImg->filePath(), filePath))
+        return state.currentImg;
+
+    return nullptr;
+}
+
+std::shared_ptr<Image> Core::currentImage() {
+    return residentImage(state.currentFilePath);
+}
+
 std::shared_ptr<ImageStatic> Core::getEditableImage(const QString &filePath) {
-    return std::dynamic_pointer_cast<ImageStatic>(model->getImage(filePath));
+    return std::dynamic_pointer_cast<ImageStatic>(residentImage(filePath));
 }
 
 void Core::flipH() {
@@ -1186,7 +1211,7 @@ void Core::discardEditsInternal(const QString &filePath, bool notifyView) {
     if(model->isEmpty() || filePath.isEmpty())
         return;
 
-    std::shared_ptr<Image> img = model->getImage(filePath);
+    std::shared_ptr<Image> img = residentImage(filePath);
     if(img && img->type() == STATIC) {
         auto imgStatic = static_cast<ImageStatic *>(img.get());
         // discardEditedImage() 返回 false 表示本来就没有编辑副本。
@@ -1241,13 +1266,22 @@ void Core::showRenameDialog() {
 void Core::runScript(const QString &scriptName) {
     if(model->isEmpty())
         return;
-    scriptManager->runScript(scriptName, model->getImage(selectedPath()));
+    auto img = currentImage();
+    if(!img) {
+        mw->showError(tr("Could not open image"));
+        return;
+    }
+    scriptManager->runScript(scriptName, img);
 }
 
 void Core::setWallpaper() {
     if(model->isEmpty() || selectedPath().isEmpty())
         return;
-    auto img = model->getImage(selectedPath());
+    auto img = currentImage();
+    if(!img) {
+        mw->showError(tr("Could not open image"));
+        return;
+    }
     if(img->type() != DocumentType::STATIC) {
         mw->showMessage("Set wallpaper: file not supported");
         return;
@@ -1279,7 +1313,7 @@ void Core::print() {
     if(model->isEmpty())
         return;
     PrintDialog p(mw.get());
-    auto img = model->getImage(selectedPath());
+    auto img = currentImage();
     if(!img) {
         mw->showError(tr("Could not open image"));
         return;
@@ -1404,7 +1438,7 @@ bool Core::loadPath(const QString& path) {
         mw->enableDocumentView();
         // loadFileIndex() 会把 state.currentFilePath 设为模型条目记录的实际路径：
         // 大小写回退命中时，导航、缓存查找和当前图像都使用同一规范路径。
-        return loadFileIndex(index, true, settings->usePreloader());
+        return loadFileIndex(index, settings->usePreloader());
     }
 }
 
@@ -1420,7 +1454,7 @@ bool Core::setDirectory(const QString& path) {
     return true;
 }
 
-bool Core::loadFileIndex(int index, bool async, bool preload) {
+bool Core::loadFileIndex(int index, bool preload) {
     if (!model)
         return false;
 
@@ -1431,7 +1465,7 @@ bool Core::loadFileIndex(int index, bool async, bool preload) {
 
     state.currentFilePath = path;
 
-    model->load(path, async);
+    model->load(path);
 
     if (preload) {
         model->preload(model->nextOf(path));
@@ -1504,7 +1538,7 @@ void Core::nextImage() {
         return;
     stopSlideshow();
     if(shuffle) {
-        loadFileIndex(static_cast<int>(randomizer.next()), true, false);
+        loadFileIndex(static_cast<int>(randomizer.next()), false);
         return;
     }
     int newIndex = model->indexOfFile(state.currentFilePath) + 1;
@@ -1520,7 +1554,7 @@ void Core::nextImage() {
             return;
         }
     }
-    loadFileIndex(newIndex, true, settings->usePreloader());
+    loadFileIndex(newIndex, settings->usePreloader());
 }
 
 void Core::prevImage() {
@@ -1528,7 +1562,7 @@ void Core::prevImage() {
         return;
     stopSlideshow();
     if(shuffle) {
-        loadFileIndex(static_cast<int>(randomizer.prev()), true, false);
+        loadFileIndex(static_cast<int>(randomizer.prev()), false);
         return;
     }
 
@@ -1545,14 +1579,14 @@ void Core::prevImage() {
             return;
         }
     }
-    loadFileIndex(newIndex, true, settings->usePreloader());
+    loadFileIndex(newIndex, settings->usePreloader());
 }
 
 void Core::nextImageSlideshow() {
     if(model->isEmpty())
         return;
     if(shuffle) {
-        loadFileIndex(static_cast<int>(randomizer.next()), true, false);
+        loadFileIndex(static_cast<int>(randomizer.next()), false);
     } else {
         int newIndex = model->indexOfFile(state.currentFilePath) + 1;
         if(newIndex >= model->fileCount()) {
@@ -1567,7 +1601,7 @@ void Core::nextImageSlideshow() {
         // ⭐ 异步加载：计时器改由 onModelItemReady 在图片就绪后重启。
         // 若在这里 startSlideshowTimer()，其内部的 getImage() 会对未缓存的下一张
         // 同步解码，等于把刚才省下的阻塞又加回来
-        loadFileIndex(newIndex, true, true);
+        loadFileIndex(newIndex, true);
     }
 }
 
@@ -1610,7 +1644,7 @@ void Core::jumpToFirst() {
     if(model->isEmpty())
         return;
     stopSlideshow();
-    loadFileIndex(0, true, settings->usePreloader());
+    loadFileIndex(0, settings->usePreloader());
     mw->showMessageDirectoryStart();
 }
 
@@ -1618,7 +1652,7 @@ void Core::jumpToLast() {
     if(model->isEmpty())
         return;
     stopSlideshow();
-    loadFileIndex(model->fileCount() - 1, true, settings->usePreloader());
+    loadFileIndex(model->fileCount() - 1, settings->usePreloader());
     mw->showMessageDirectoryEnd();
 }
 
@@ -1658,7 +1692,7 @@ void Core::onModelItemReady(const std::shared_ptr<Image>& img, const QString &pa
 
 void Core::onModelItemUpdated(const QString& filePath) {
     if(samePath(filePath, state.currentFilePath)) {
-        guiSetImage(model->getImage(filePath));
+        guiSetImage(residentImage(filePath));
         updateInfoString();
     }
 }

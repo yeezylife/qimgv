@@ -60,17 +60,18 @@ void Loader::clearTasks() {
 }
 
 void Loader::invalidate(const QString &path) {
-    // take() 一步完成查找并移出任务表，同时接管所有权（不存在时返回空指针）。
-    // 运行中的 worker 无法停止，但它完成后的回调会因任务身份不再匹配而被丢弃；
-    // 同一路径随后可以立即重新提交，不会被旧任务挡住。
-    const auto runnable = tasks.take(path);
-    if(!runnable)
-        return;
+    // take() 一次查找并摘出任务，局部 shared_ptr 接管任务表的引用（不存在时为空）。
+    // 任务已离开任务表，同一路径可以立即重新提交，不会被旧任务挡住。
+    if(auto runnable = tasks.take(path))
+        cancelTask(path, std::move(runnable));
+}
 
+void Loader::cancelTask(const QString &path, std::shared_ptr<LoaderRunnable> runnable) {
     if(mPriorityPath == path)
         mPriorityPath.clear();
+    // 运行中的任务无法停止，只能让完成事件按任务身份丢弃；排队中的移入归置区。
     if(runnable->tryCancel())
-        mCancelledHolders.push_back(runnable); // 尚未启动：结果不会再产生
+        mCancelledHolders.push_back(std::move(runnable));
     emit loadCancelled(path);
 }
 
@@ -78,7 +79,9 @@ Loader::RekeyResult Loader::rekeyTask(const QString &oldPath, const QString &new
     if(oldPath == newPath || newPath.isEmpty())
         return RekeyResult::NoTask;
 
-    if(!tasks.contains(oldPath))
+    // 一次查找摘出任务：表引用转由局部 shared_ptr 接管，随后移入新键或作废。
+    auto runnable = tasks.take(oldPath);
+    if(!runnable)
         return RekeyResult::NoTask;
 
     // newPath 已有任务（同一文件的另一种拼写/重复解码）：模型键上的那个才是
@@ -87,14 +90,13 @@ Loader::RekeyResult Loader::rekeyTask(const QString &oldPath, const QString &new
         // 旧任务若是当前图，优先级必须随存活任务转移，否则存活任务的结果
         // 会在 onLoadFinished() 里因代际过期被丢弃。
         const bool wasPriority = mPriorityPath == oldPath;
-        invalidate(oldPath);
+        cancelTask(oldPath, std::move(runnable));
         if(wasPriority)
             mPriorityPath = newPath;
         return RekeyResult::KeptExisting;
     }
 
-    const auto runnable = tasks.take(oldPath);
-    tasks.insert(newPath, runnable);
+    tasks.insert(newPath, std::move(runnable));
     if(mPriorityPath == oldPath)
         mPriorityPath = newPath;
     return RekeyResult::Migrated;

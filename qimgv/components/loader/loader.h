@@ -34,7 +34,7 @@ public:
         NoTask        // oldPath 没有在途任务，或参数无效（oldPath == newPath / newPath 为空）
     };
     // 无效参数返回 NoTask，调用方应先跳过；Migrated/KeptExisting 都保证
-    // newPath 上仍有存活任务，后者的 invalidate(oldPath) 会同步 emit loadCancelled。
+    // newPath 上仍有存活任务，后者会作废旧任务并同步 emit loadCancelled(oldPath)。
     RekeyResult rekeyTask(const QString &oldPath, const QString &newPath);
     
     bool isBusy() const;
@@ -62,6 +62,10 @@ private:
     // 排队任务主要靠自身 self 自持引用保证 run() 前存活，归置区仅批量持有已取消项，
     // 在下次 clearTasks/析构时统一释放
     std::vector<std::shared_ptr<LoaderRunnable>> mCancelledHolders;
+
+    // 任务已从任务表摘出后的统一作废路径：取消排队中的任务并同步通知订阅方。
+    // 运行中的任务无法停止，其完成事件会因任务身份不再匹配而被丢弃。
+    void cancelTask(const QString &path, std::shared_ptr<LoaderRunnable> runnable);
 
     void doLoadAsync(QThreadPool *targetPool, const QString &path, quint64 generation);
     void onLoadFinished(const std::shared_ptr<Image> &image, quint64 generation,

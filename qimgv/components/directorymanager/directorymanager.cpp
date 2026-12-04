@@ -993,7 +993,12 @@ bool DirectoryManager::renameFileEntryBatch(const QString &oldPath, const QStrin
         return false;
     }
     auto newEntryOpt = FSEntry::fromPath(newFilePath, newName);
+    // 目标不可用（不在磁盘上/被目录占用/后缀不支持）时，只有旧路径也消失
+    // 才删条目：旧路径仍在说明事件已过期（改名回滚/未落地），保留现状，
+    // 交给后续事件结算。
     if(!newEntryOpt || newEntryOpt->isDirectory) {
+        if(QFileInfo(oldPath).isFile())
+            return false;
         const int idx = indexOfFile(oldPath);
         extraRemoves.append(QPair<QString,int>(oldPath, idx));
         fileEntryVec.erase(fileEntryVec.begin() + idx);
@@ -1002,6 +1007,8 @@ bool DirectoryManager::renameFileEntryBatch(const QString &oldPath, const QStrin
         return false;
     }
     if(!hasSupportedSuffix(newEntryOpt->name, *mSuffixMatcher)) {
+        if(QFileInfo(oldPath).isFile())
+            return false;
         const int idx = indexOfFile(oldPath);
         extraRemoves.append(QPair<QString,int>(oldPath, idx));
         fileEntryVec.erase(fileEntryVec.begin() + idx);
@@ -1376,22 +1383,48 @@ void DirectoryManager::processPendingRenames(const QVector<QPair<QString, QStrin
     if(renames.isEmpty())
         return;
 
-    // 链式改名 a→b→c 的中间名 b 在磁盘上已经不存在。fallback 解析目标时
-    // 若发现 b 在更晚的位置还会作为旧路径被改名，说明它只是链的中间名，
-    // 直接取链尾；只沿时间在后的 link 前进，同路径被重新占用（交换/改回）
-    // 时自然停在正确的一站。仍在模型里的旧路径继续逐条套用，保持覆盖语义。
+    // 链式改名 a→b→c 的中间名 b 在磁盘上已经不存在。事件只带新文件名，而
+    // renameIndex 的键是完整旧路径：先用同一个父目录把新名还原成路径再查，
+    // 链式 link 才能命中。只沿时间在后的 link 前进，同路径被重新占用
+    //（交换/改回）时自然停在正确的一站。
     QHash<QString, int> renameIndex;
     renameIndex.reserve(renames.size());
     for(int i = 0; i < renames.size(); ++i)
         renameIndex.insert(renames.at(i).first, i);
 
-    // 事件只带新文件名，但 renameIndex 的键是完整旧路径；用同一个父目录
-    // 把新名还原成路径再查，链式 link 才能命中。
     const auto siblingPath = [](const QString &path, const QString &name) {
         return QFileInfo(path).dir().filePath(name);
     };
+
+    // 解析该 link 真正的落点。链尾可能已被（事件尚未到达的）后续操作再次
+    // 移走：从链尾回退到最后一个仍存在的 link；都不存在时再退回事件自身的
+    // 直接目标，避免把仍躺在磁盘上的文件当成已删除。
+    // 前提：更晚的 link 搬走的是同一个文件；同名文件在一批事件内被删除重建
+    // 无法仅凭事件名区分，按链处理。
+    const auto resolveFileTarget = [&](int i) -> QString {
+        QString targetPath = siblingPath(renames.at(i).first, renames.at(i).second);
+        int targetIndex = i;
+        QString lastExisting;
+        while(true) {
+            const auto next = renameIndex.constFind(targetPath);
+            if(next == renameIndex.cend() || *next <= targetIndex)
+                break;
+            targetIndex = *next;
+            targetPath = siblingPath(renames.at(targetIndex).first,
+                                     renames.at(targetIndex).second);
+            if(QFileInfo::exists(targetPath))
+                lastExisting = targetPath;
+        }
+        if(targetIndex == i)
+            return targetPath;
+        if(!lastExisting.isEmpty())
+            return lastExisting;
+        const QString direct = siblingPath(renames.at(i).first, renames.at(i).second);
+        return QFileInfo::exists(direct) ? direct : targetPath;
+    };
+
     // 链上多个 link 可能解析到同一终点：条目只落地一次，改名语义仍逐条送达。
-    QSet<QString> resolvedTargets;
+    QSet<QString> landedTargets;
 
     // ⭐ 逐条即时更新（文件重命名还需 emit），保证索引与视图增量一致（链式 rename 依赖新鲜索引）；
     // 批量内核只刷新受影响区间，不再每条重命名都整表 rebuild
@@ -1399,18 +1432,24 @@ void DirectoryManager::processPendingRenames(const QVector<QPair<QString, QStrin
         const QString &oldPath = renames.at(i).first;
         const QString &newName = renames.at(i).second;
 
-        // ⭐ 优先用已有索引判断（避免文件系统时序问题）
+        // 目录条目不依赖磁盘落点，逐条套用即可（中间名不存在也能保持覆盖语义）
         if(containsDir(oldPath)) {
             renameDirEntryBatch(oldPath, newName);
             continue;
         }
+
+        // 文件：目标可能是链尾而不是事件里的直接新名（中间名已在磁盘上消失）
+        const QString targetPath = resolveFileTarget(i);
+
+        // ⭐ 优先用已有索引判断（避免文件系统时序问题）
         if(containsFile(oldPath)) {
             FileRenameEmit emitInfo;
             QVector<QPair<QString,int>> extraRemoves;
             QVector<QString> extraAdds;
             QVector<QString> extraRefresh;
-            if(renameFileEntryBatch(oldPath, newName, emitInfo,
+            if(renameFileEntryBatch(oldPath, QFileInfo(targetPath).fileName(), emitInfo,
                                     extraRemoves, extraAdds, extraRefresh)) {
+                landedTargets.insert(emitInfo.to);
                 emit fileRenamed(emitInfo.from, emitInfo.fromIndex, emitInfo.to, emitInfo.toIndex);
             } else {
                 // 内核已维护索引不变量：只应用额外新增/刷新，不再整表 rebuild
@@ -1424,32 +1463,21 @@ void DirectoryManager::processPendingRenames(const QVector<QPair<QString, QStrin
             continue;
         }
 
-        // ⭐ fallback 单次 QFileInfo 复用，避免 isDir+isFile 两次 stat。
-        // 新路径由事件自身的旧路径推导，不依赖 watcher 当前路径（扫描重放时更稳）。
-        // 目标名在更晚的位置还会被改名时，沿链取最终名，避免中间名已消失而漏掉。
-        int targetIndex = i;
-        QString targetPath = siblingPath(oldPath, newName);
-        while(true) {
-            const auto next = renameIndex.constFind(targetPath);
-            if(next == renameIndex.cend() || *next <= targetIndex)
-                break;
-            targetIndex = *next;
-            targetPath = siblingPath(renames.at(targetIndex).first,
-                                     renames.at(targetIndex).second);
-        }
+        // fallback：旧路径不在扫描列表里时，目标条目插入/刷新后仍要送达改名语义
+        //（单次 QFileInfo 复用，避免 isDir+isFile 两次 stat）
         const QFileInfo fi(targetPath);
         if(!fi.exists())
             continue;
         if(fi.isDir()) {
             insertDirEntry(targetPath);
         } else if(fi.isFile()) {
-            if(!resolvedTargets.contains(targetPath)) {
-                resolvedTargets.insert(targetPath);
+            if(!landedTargets.contains(targetPath)) {
                 if(indexOfFile(targetPath) >= 0) {
+                    landedTargets.insert(targetPath);
                     // rename 覆盖已存在文件：目标路径的缓存像素可能已过期。
                     updateFileEntry(targetPath, fi, true);
-                } else {
-                    insertFileEntry(targetPath);
+                } else if(insertFileEntry(targetPath)) {
+                    landedTargets.insert(targetPath);
                 }
             }
             // 旧路径不在扫描列表里（快照漏掉/已被移除）时走不到上面的

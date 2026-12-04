@@ -249,7 +249,7 @@ bool DirectoryModel::rekey(const QString &oldPath, const QString &newPath,
 
     // 解码在途时，显示对象可能比这次解码旧：不要用它占住新键，否则晚到的新
     // 像素会被 onImageReady() 的“缓存优先”分支挡掉。交给 rekeyPending() 把
-    // 登记与任务迁移到新键即可。
+    // 登记落到存活任务的键上即可。
     const bool loadPending = mPendingLoads.contains(oldPath)
                              || mPendingLoads.contains(newPath);
     const bool rekeyed = cache.rekey(oldPath, newPath,
@@ -270,13 +270,16 @@ void DirectoryModel::rekeyPending(const QString &oldPath, const QString &newPath
     if(oldPath == newPath || newPath.isEmpty() || !mPendingLoads.contains(oldPath))
         return;
 
-    // 任务表改键成功才迁移登记：完成回调按任务身份送出结果，路径取任务表
-    // 当前键。新键已有任务时 rekeyTask() 会作废旧任务（槽同步撤销旧登记），
-    // 保留模型键上的任务；只有任务已结束这种异常窗口才保留旧登记。
-    if(!loader.rekeyTask(oldPath, newPath))
+    // 完成回调按任务身份送出结果，路径取任务表当前键。任务改挂成功、或保留
+    // 模型键上已存在的任务，都会让结果以 newPath 送达；只有任务已结束这种
+    // 异常窗口才不迁移登记。
+    const Loader::RekeyResult result = loader.rekeyTask(oldPath, newPath);
+    if(result == Loader::RekeyResult::NoTask)
         return;
+
     // 目标键上可能残留旧访问/旧拼写的缓存条目；它会在 onImageReady() 的
-    // 缓存优先分支挡住刚落地的像素。解码已改挂到目标键，先腾出键位。
+    // 缓存优先分支挡住刚落地的像素。无论任务改挂还是保留模型键上的任务，
+    // 都先腾出键位，再把登记统一落到存活任务的键上。
     cache.remove(newPath);
     mPendingLoads.remove(oldPath);
     mPendingLoads.insert(newPath);
@@ -312,7 +315,7 @@ void DirectoryModel::onImageReady(const std::shared_ptr<Image> &img, const QStri
 
     // 极端情况下登记仍在但缓存已有条目（例如期间发生过直接写入）：以缓存为准，
     // 但仍把当前像素交给订阅方，避免等待中的导航收不到 imageReady。
-    // 扫描重锚迁移在途解码时已先清掉目标键，不会在这里命中旧拼写的像素。
+    // 扫描重锚迁移/保留存活任务时已先清掉目标键，不会在这里命中旧拼写的像素。
     if(auto cached = cache.get(path)) {
         emit imageReady(cached, path);
         return;

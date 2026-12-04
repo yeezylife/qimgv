@@ -75,13 +75,13 @@ void Loader::invalidate(const QString &path) {
     emit loadCancelled(path);
 }
 
-bool Loader::rekeyTask(const QString &oldPath, const QString &newPath) {
+Loader::RekeyResult Loader::rekeyTask(const QString &oldPath, const QString &newPath) {
     if(oldPath == newPath || newPath.isEmpty())
-        return false;
+        return RekeyResult::NoTask;
 
     auto it = tasks.find(oldPath);
     if(it == tasks.end())
-        return false;
+        return RekeyResult::NoTask;
 
     // newPath 已有任务（同一文件的另一种拼写/重复解码）：模型键上的那个才是
     // 后续 watcher 事件能找到的，旧拼写任务直接作废。
@@ -92,7 +92,7 @@ bool Loader::rekeyTask(const QString &oldPath, const QString &newPath) {
         invalidate(oldPath);
         if(wasPriority)
             mPriorityPath = newPath;
-        return false;
+        return RekeyResult::KeptExisting;
     }
 
     const std::shared_ptr<LoaderRunnable> runnable = it.value();
@@ -100,7 +100,7 @@ bool Loader::rekeyTask(const QString &oldPath, const QString &newPath) {
     tasks.insert(newPath, runnable);
     if(mPriorityPath == oldPath)
         mPriorityPath = newPath;
-    return true;
+    return RekeyResult::Migrated;
 }
 
 bool Loader::isBusy() const {

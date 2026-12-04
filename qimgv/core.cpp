@@ -48,7 +48,10 @@ int findModelFileIndex(const DirectoryModel &model, const QString &path,
             const int count = model.fileCount();
             for (int i = 0; i < count; ++i) {
                 const QString &candidate = model.filePathAt(i);
-                const qsizetype separator = candidate.lastIndexOf(QLatin1Char('/'));
+                // 与 FSEntry::extractFileName 同规则，但返回视图、不分配：
+                // Qt 路径通常只用 '/'，Windows 原生拼写也要能取到 basename。
+                const qsizetype separator = qMax(candidate.lastIndexOf(QLatin1Char('/')),
+                                                 candidate.lastIndexOf(QLatin1Char('\\')));
                 const QStringView candidateName = QStringView(candidate).mid(separator + 1);
                 if(candidateName.compare(QStringView(canonicalName), Qt::CaseInsensitive) != 0)
                     continue;
@@ -370,19 +373,21 @@ void Core::syncRandomizer() {
     }
 }
 
-// 扫描结果替换列表后、扫描期间缓冲的 watcher 事件重放前，必须先把当前图
-// 从用户拼写锚到枚举路径：watcher 事件用的是磁盘枚举拼写（大小写/8.3），
-// 直接重放会命中不了缓存键和 pending 解码，晚到的旧像素会覆盖外部修改。
-// onModelLoaded() 在重放后再补调一次，覆盖重放期间才进入模型的条目。
-void Core::onModelListRebuilt() {
+// 把当前图从用户拼写锚到目录枚举路径（不重解码）。返回 true 表示当前图
+// 已在模型里，可能无需改键；false 表示当前为空或扫描列表里还没有它。
+// scanApplied（重放前）调用它让 watcher 事件命中缓存键与 pending 解码；
+// onModelLoaded（重放后）再调用一次，覆盖重放期间才进入模型的条目。
+bool Core::reanchorCurrentPath() {
     const QString previousPath = state.currentFilePath;
     if(previousPath.isEmpty())
-        return;
+        return false;
 
     QString actualPath;
     const int currentIndex = findModelFileIndex(*model, previousPath, &actualPath);
-    if(currentIndex < 0 || actualPath == previousPath)
-        return;
+    if(currentIndex < 0)
+        return false;
+    if(actualPath == previousPath)
+        return true;
 
     // 旧键缺失有两种可能：加载仍在途（currentImg 还是上一张或为空），或条目
     // 已被淘汰/缓存禁用而对象仍被显示持有。后者用显示中的对象回填规范键，
@@ -399,6 +404,20 @@ void Core::onModelListRebuilt() {
         model->rekey(previousPath, actualPath);
     }
     state.currentFilePath = actualPath;
+    return true;
+}
+
+// 扫描结果替换列表后、扫描期间缓冲的 watcher 事件重放前：先把当前图锚到
+// 枚举路径，否则重放的大小写/8.3 事件命中不了缓存键和 pending 解码。
+void Core::onModelListRebuilt() {
+    scanMissedCurrentPath.clear();
+    if(reanchorCurrentPath())
+        return;
+
+    // 当前图不在扫描快照里：它可能只在随后的 watcher 重放中才回到模型。
+    // 重放按模型拼写处理修改/替换，看不到仍挂在用户拼写上的缓存与 pending，
+    // 直接重锚会把替换前的像素搬到模型键。记下这条路径，loaded 后强制重解码。
+    scanMissedCurrentPath = state.currentFilePath;
 }
 
 void Core::onModelLoaded() {
@@ -410,10 +429,18 @@ void Core::onModelLoaded() {
     }
 
     // watcher 事件重放可能新增/改名当前条目（例如扫描快照漏掉的原子替换）：
-    // scanApplied 的预重锚看不到这些变化，loaded 后幂等补一次。
-    onModelListRebuilt();
+    // scanApplied 的预重锚看不到这些变化，loaded 后补一次。
+    const bool anchored = reanchorCurrentPath();
+    if(anchored && !scanMissedCurrentPath.isEmpty()
+       && sameFile(scanMissedCurrentPath, state.currentFilePath)) {
+        // 预重锚没有找到当前图，它是在重放期间才回到模型的。重放期间的
+        // 修改/替换事件没有命中旧拼写上的缓存与 pending，只改键会留下
+        // 替换前的像素；丢掉旧对象重新解码，保证显示与磁盘一致。
+        model->reload(state.currentFilePath);
+    }
+    scanMissedCurrentPath.clear();
 
-    // 当前图已由 onModelListRebuilt() 锚到枚举路径。
+    // 当前图已由 reanchorCurrentPath() 锚到枚举路径。
     // 首次打开时扫描尚未完成，loadFileIndex() 看到的邻图为空，这里补一次
     // 预加载；loader 按路径去重，重扫/排序不会重复提交任务。
     if(!state.currentFilePath.isEmpty() && settings->usePreloader()
@@ -1424,6 +1451,7 @@ void Core::onScalingFinished(const QImage& scaled, const ScalerRequest& req) {
 
 void Core::reset() {
     editedImageCacheKeys.clear();
+    scanMissedCurrentPath.clear();
     state.hasActiveImage = false;
     state.currentFilePath = "";
     // 旧图不再对应当前路径：清掉引用，避免扫描/加载空窗期读到上一张的元数据
@@ -1526,6 +1554,9 @@ bool Core::setDirectory(const QString& path) {
 bool Core::loadFileIndex(int index, bool preload) {
     if (!model)
         return false;
+
+    // 显式加载会重新解码当前图，扫描重锚留下的“重放后再刷新”标记不再适用。
+    scanMissedCurrentPath.clear();
 
     const auto& entry = model->fileEntryAt(index);
     const auto& path = entry.path;

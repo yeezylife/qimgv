@@ -50,14 +50,15 @@ public:
     void setSortingMode(SortingMode mode);
     SortingMode sortingMode() const;
     // 目录扫描/解码完成时把图片缓存的键从用户传入路径改为枚举路径
-    // （Core::onModelListRebuilt / Core::onModelItemReady），
+    // （Core::reanchorCurrentPath / Core::onModelItemReady），
     // 否则按当前路径做的 isLoaded()/cachedImage() 精确查找会全部 miss。
     // 被改键的对象是权威对象：新键若属于另一对象（同一文件的另一次加载），会被它覆盖，
     // 保证成功后 cachedImage(newPath) 命中的就是当前显示的那个对象，不会留下两份条目。
     // 旧键已被淘汰时用 authoritative（调用方仍持有、且确认属于该路径的对象）回填，
     // 不重新解码；但若有解码在途，显示对象可能比它旧，此时不用它占住新键，
-    // 而是把 pending 登记与 Loader 任务迁移到 newPath（rekeyPending），并清掉
-    // 目标键上的旧条目，避免缓存优先分支挡住这次解码的新像素。
+    // 而是通过 rekeyPending 把 pending 登记落到存活的 Loader 任务键上
+    // （任务改挂到 newPath，或保留模型键上已有的任务），并清掉目标键上的旧条目，
+    // 避免缓存优先分支挡住这次解码的新像素。
     // authoritative 为空且无 pending 时返回 false（等待 onModelItemReady 补）。
     bool rekey(const QString &oldPath, const QString &newPath,
                const std::shared_ptr<Image> &authoritative = nullptr);

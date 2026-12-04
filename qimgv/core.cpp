@@ -981,7 +981,14 @@ void Core::onFileRemoved(const QString& filePath, int index) {
 void Core::onFileRenamed(const QString& fromPath, int /*indexFrom*/, const QString& toPath, int indexTo) {
     editedImageCacheKeys.remove(fromPath);
     editedImageCacheKeys.remove(toPath);
-    if(samePath(state.currentFilePath, fromPath)
+
+    // 扫描漏图撤掉显示后当前路径为空，恢复目标只留在标记里：改名事件无论
+    // 带走还是带回目标路径，都要继续跟随，否则标记会停在已消失的旧名。
+    const bool restoreMissed = state.currentFilePath.isEmpty()
+                               && (isScanMissedCurrentPath(fromPath)
+                                   || isScanMissedCurrentPath(toPath));
+    if(restoreMissed
+       || samePath(state.currentFilePath, fromPath)
        || samePath(state.currentFilePath, toPath)) {
         // 外部 rename 覆盖当前图时，DirectoryModel 已失效 toPath 缓存；
         // 只监听 fromPath 会让视图停留在旧像素，必须按最终索引重载。
@@ -993,9 +1000,7 @@ void Core::onFileAdded(const QString& filePath) {
     // watcher 的 ADD 可能晚于扫描重放（慢速非原子替换等）：这时没有
     // onModelLoaded 兜底，补一次重锚+重解码，否则旧像素会一直占着当前键。
     // 只处理等待恢复那条路径：批量新增时无关文件不应每次都触发 O(n) 重锚。
-    if(!scanMissedCurrentPath.isEmpty()
-       && (samePath(filePath, scanMissedCurrentPath)
-           || sameFile(filePath, scanMissedCurrentPath)))
+    if(isScanMissedCurrentPath(filePath))
         refreshCurrentPathAfterScan(filePath);
 
     updateInfoString();
@@ -1011,8 +1016,14 @@ void Core::onFileModified(const QString& filePath) {
     // 当前图加载失败时视图已关闭但路径仍保留；外部写入（尤其是非原子替换
     // 完成后的 MODIFY/ADD）到达后按新内容重试，避免停在空白视图。
     // 正常显示时不在这里重复解码：缓存与在途任务由 DirectoryModel 维护。
-    if(!state.hasActiveImage && isCurrentFile(filePath))
-        model->reload(filePath);
+    if(state.hasActiveImage || !isCurrentFile(filePath))
+        return;
+
+    // watcher 回调可能带着用户拼写（大小写/8.3），reload() 是精确键接口：
+    // 先解析到模型条目再重载，避免重试静默落空。
+    QString actualPath;
+    if(findModelFileIndex(*model, filePath, &actualPath) >= 0)
+        model->reload(actualPath);
 }
 
 void Core::outputError(const FileOpResult &error) const {
@@ -1311,6 +1322,12 @@ bool Core::isCurrentFile(const QString &filePath) const {
             return currentIndex == fileIndex;
     }
     return samePath(filePath, state.currentFilePath);
+}
+
+bool Core::isScanMissedCurrentPath(const QString &filePath) const {
+    return !scanMissedCurrentPath.isEmpty()
+           && (samePath(filePath, scanMissedCurrentPath)
+               || sameFile(filePath, scanMissedCurrentPath));
 }
 
 std::shared_ptr<ImageStatic> Core::getEditableImage(const QString &filePath) {

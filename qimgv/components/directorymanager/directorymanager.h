@@ -193,6 +193,9 @@ private:
                               FileRenameEmit &emitOut, QVector<QPair<QString,int>> &extraRemoves,
                               QVector<QString> &extraAdds, QVector<QString> &extraRefresh);
     bool renameDirEntryBatch(const QString &oldPath, const QString &newName);
+    // 重命名 fallback 的统一通知出口：旧路径不在列表里时目标条目插入/刷新后
+    // emit fileRenamed；fromIndex 如实给 -1。
+    void notifyFallbackFileRenamed(const QString &oldPath, const QString &newPath);
 
 private:
     // ⭐ 后缀按长度分桶：目录扫描时每个文件只与同长度的少量后缀做
@@ -308,5 +311,7 @@ signals:
     void fileRemoved(QString filePath, int);
     void fileModified(QString filePath);
     void fileAdded(QString filePath);
+    // indexFrom = -1：旧路径不在当前列表里（扫描快照漏掉/已移除），
+    // 只有目标路径与 indexTo 可信。
     void fileRenamed(QString fromPath, int indexFrom, QString toPath, int indexTo);
 };

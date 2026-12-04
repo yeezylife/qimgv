@@ -515,15 +515,15 @@ void Core::onModelLoaded() {
                                    ? scanMissedCurrentPath : state.currentFilePath;
         // 文件可能仍在磁盘上，只是扫描快照没枚举到（扫描与创建/替换的时序
         // 竞态）：插回模型。insertFile 内部的 stat/后缀校验会拒绝已消失的
-        // 文件；成功时同步发出的 fileAdded 会走 onFileAdded 的同一补偿入口，
-        // 完成重锚和按磁盘内容的强制重解码，之后 watcher 的删除/修改事件也
-        // 能按模型键命中它，而不是像快照外条目那样被丢弃。
-        if(!missedPath.isEmpty())
-            model->insertFile(missedPath);
+        // 文件；成功后显式走同一补偿入口，完成重锚和按磁盘内容的强制重解码。
+        // 不能只依赖同步发出的 fileAdded：DirectoryModel 会把自写窗口内的
+        // ADD 转成 fileModified，那条路径不会清掉标记。
+        if(!missedPath.isEmpty() && model->insertFile(missedPath))
+            refreshCurrentPathAfterScan(missedPath);
 
-        // 插入成功时上面的 fileAdded 已清掉标记；标记仍在说明文件确实已消失
-        // （或已无法重新插入）。对快照外的条目，重放产生的 REMOVE 会被丢弃，
-        // 必须在这里撤掉旧显示；标记保留，非原子替换随后补发 ADD 时还能恢复。
+        // 补偿后标记仍在说明文件确实已消失（或已无法重新插入）。对快照外的
+        // 条目，重放产生的 REMOVE 会被丢弃，必须在这里撤掉旧显示；标记保留，
+        // 非原子替换随后补发 ADD 时还能恢复。
         if(!scanMissedCurrentPath.isEmpty())
             closeScanMissedCurrentImage();
     }
@@ -1008,7 +1008,11 @@ void Core::onFileAdded(const QString& filePath) {
 }
 
 void Core::onFileModified(const QString& filePath) {
-    Q_UNUSED(filePath)
+    // 当前图加载失败时视图已关闭但路径仍保留；外部写入（尤其是非原子替换
+    // 完成后的 MODIFY/ADD）到达后按新内容重试，避免停在空白视图。
+    // 正常显示时不在这里重复解码：缓存与在途任务由 DirectoryModel 维护。
+    if(!state.hasActiveImage && isCurrentFile(filePath))
+        model->reload(filePath);
 }
 
 void Core::outputError(const FileOpResult &error) const {
@@ -1760,7 +1764,10 @@ void Core::prevImage() {
         return;
     }
 
-    int newIndex = model->indexOfFile(state.currentFilePath) - 1;
+    // 当前路径为空/不在列表（例如扫描漏掉的文件已撤掉显示、等待 watcher
+    // 恢复）时从最后一张开始，避免 -2 被误报成“目录开头”。
+    const int currentIndex = model->indexOfFile(state.currentFilePath);
+    int newIndex = currentIndex < 0 ? model->fileCount() - 1 : currentIndex - 1;
     if(newIndex < 0) {
         if(folderEndAction == FOLDER_END_LOOP) {
             newIndex = model->fileCount() - 1;

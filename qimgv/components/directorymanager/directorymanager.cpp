@@ -1401,12 +1401,18 @@ void DirectoryManager::processPendingRenames(const QVector<QPair<QString, QStrin
         if(fi.isDir()) {
             insertDirEntry(newPath);
         } else if(fi.isFile()) {
-            if(containsFile(newPath)) {
+            int newIndex = indexOfFile(newPath);
+            if(newIndex >= 0) {
                 // rename 覆盖已存在文件：目标路径的缓存像素可能已过期。
                 updateFileEntry(newPath, fi, true);
-            } else {
-                insertFileEntry(newPath);
+            } else if(insertFileEntry(newPath)) {
+                newIndex = indexOfFile(newPath);
             }
+            // 旧路径不在扫描列表里（快照漏掉/已被移除）时走不到上面的
+            // renameFileEntryBatch，但“当前图被改名”的语义仍要送达订阅方，
+            // 否则 Core 会把它当成文件消失并关掉视图。fromIndex 如实给 -1。
+            if(newIndex >= 0)
+                emit fileRenamed(oldPath, -1, newPath, newIndex);
         }
     }
 }

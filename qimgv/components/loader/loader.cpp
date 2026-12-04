@@ -60,14 +60,13 @@ void Loader::clearTasks() {
 }
 
 void Loader::invalidate(const QString &path) {
-    auto it = tasks.find(path);
-    if(it == tasks.end())
+    // take() 一步完成查找并移出任务表，同时接管所有权（不存在时返回空指针）。
+    // 运行中的 worker 无法停止，但它完成后的回调会因任务身份不再匹配而被丢弃；
+    // 同一路径随后可以立即重新提交，不会被旧任务挡住。
+    const auto runnable = tasks.take(path);
+    if(!runnable)
         return;
 
-    const std::shared_ptr<LoaderRunnable> runnable = it.value();
-    // 先从任务表移除：运行中的 worker 无法停止，但它完成后的回调会因任务身份
-    // 不再匹配而被丢弃；同一路径随后可以立即重新提交，不会被旧任务挡住。
-    tasks.erase(it);
     if(mPriorityPath == path)
         mPriorityPath.clear();
     if(runnable->tryCancel())
@@ -79,8 +78,7 @@ Loader::RekeyResult Loader::rekeyTask(const QString &oldPath, const QString &new
     if(oldPath == newPath || newPath.isEmpty())
         return RekeyResult::NoTask;
 
-    auto it = tasks.find(oldPath);
-    if(it == tasks.end())
+    if(!tasks.contains(oldPath))
         return RekeyResult::NoTask;
 
     // newPath 已有任务（同一文件的另一种拼写/重复解码）：模型键上的那个才是
@@ -95,8 +93,7 @@ Loader::RekeyResult Loader::rekeyTask(const QString &oldPath, const QString &new
         return RekeyResult::KeptExisting;
     }
 
-    const std::shared_ptr<LoaderRunnable> runnable = it.value();
-    tasks.erase(it);
+    const auto runnable = tasks.take(oldPath);
     tasks.insert(newPath, runnable);
     if(mPriorityPath == oldPath)
         mPriorityPath = newPath;

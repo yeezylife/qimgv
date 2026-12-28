@@ -328,6 +328,7 @@ private:
     mutable bool mShortcutsCacheValid;
     mutable QHash<QString, Script> mCachedScripts;
     mutable bool mScriptsCacheValid;
+    bool mScriptsTruncated = false;
     mutable PanelPosition mCachedPanelPosition;
     mutable bool mPanelPositionCacheValid;
     mutable SortingMode mCachedSortingMode;
@@ -356,6 +357,7 @@ private:
 
 signals:
     void settingsChanged();
+    void scriptsSaveRefused();
 
 public slots:
     void sendChangeNotification();

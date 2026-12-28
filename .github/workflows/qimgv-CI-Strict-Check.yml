@@ -38,6 +38,8 @@ jobs:
 
       - name: Build qimgv (Debug Strict Mode)
         run: |
+          # 警告集只保留与性能/防 bug 有关的类别 (纯风格类已删); -Wno-error=* 为存量
+          # 类别先降为警告 (flags 此前被 CMake 赋值吞掉从未生效), 逐类清零后移除对应行
           cmake -B build -S . -G Ninja \
             -DCMAKE_BUILD_TYPE=Debug \
             -DCMAKE_CXX_STANDARD=23 \
@@ -50,20 +52,23 @@ jobs:
               -O0 -g3 -fno-omit-frame-pointer \
               -march=x86-64-v3 \
               -Wall -Wextra -Werror \
+              -Wno-error=shadow \
+              -Wno-error=sign-conversion -Wno-error=sign-compare \
+              -Wno-error=conversion -Wno-error=float-conversion \
+              -Wno-error=shorten-64-to-32 -Wno-error=double-promotion \
+              -Wno-error=unused-private-field \
+              -Wno-error=unused-lambda-capture -Wno-error=range-loop-analysis \
+              -Wno-error=unreachable-code \
               -Wconversion \
               -Wsign-conversion \
               -Wsign-compare \
               -Wnarrowing \
-              -Wold-style-cast \
               -Wcast-qual \
               -Wcast-align \
               -pedantic -Wpedantic \
-              -Wzero-as-null-pointer-constant \
               -Wnon-virtual-dtor \
               -Woverloaded-virtual \
               -Wsuggest-override \
-              -Wmissing-declarations \
-              -Wredundant-decls \
               -Wshadow \
               -Wundef \
               -Wdouble-promotion \
@@ -71,14 +76,7 @@ jobs:
               -Wmisleading-indentation \
               -Wlogical-op-parentheses \
               -Wno-unused-parameter \
-              -Wdocumentation \
               -Wimplicit-fallthrough \
-              -Wunused-macros \
-              -Wdisabled-optimization \
-              -Wpadded \
-              -Wweak-vtables \
-              -Wexit-time-destructors \
-              -Wglobal-constructors \
               -Wswitch \
               -Wfloat-conversion \
               -Wshorten-64-to-32 \

@@ -6,7 +6,7 @@
 
 #include <QString>
 #include <QThread>
-#include <QScopedPointer>
+#include <memory>
 
 class DirectoryWatcherPrivate : public QObject {
     Q_OBJECT
@@ -18,8 +18,8 @@ public:
 
     DirectoryWatcher* q_ptr;
     QString currentDirectory;
-    QScopedPointer<WatcherWorker> worker;
-    QScopedPointer<QThread> workerThread;
+    std::unique_ptr<WatcherWorker> worker;
+    std::unique_ptr<QThread> workerThread;
 
 private Q_SLOTS:
     void startWorker();

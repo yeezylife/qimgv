@@ -121,8 +121,14 @@ void ActionManager::rebuildActionsToShortcutsIndex() {
 
 void ActionManager::addShortcut(const QString &keys, const QString &action) {
     if(validateAction(action) != ActionType::ACTION_INVALID) {
+        // keys 已绑定旧 action 时先摘掉旧反向索引, 否则过期条目会让
+        // removeAllShortcuts(旧action) 误删新绑定的快捷键
+        const auto oldIt = shortcuts.constFind(keys);
+        if(oldIt != shortcuts.constEnd() && oldIt.value() != action)
+            m_actionsToShortcuts.remove(oldIt.value(), keys);
         shortcuts.insert(keys, action);
-        m_actionsToShortcuts.insert(action, keys);  // 同步反向索引
+        if(!m_actionsToShortcuts.contains(action, keys))
+            m_actionsToShortcuts.insert(action, keys);  // 同步反向索引
     }
 }
 
@@ -179,8 +185,13 @@ void ActionManager::resetDefaults(const QString &action) {
     
     for(auto i = defaults.constBegin(); i != defaults.constEnd(); ++i) {
         if(i.value() == action) {
+            // 默认键当前绑在别的 action 上时先摘旧反向索引 (同 addShortcut)
+            const auto oldIt = shortcuts.constFind(i.key());
+            if(oldIt != shortcuts.constEnd() && oldIt.value() != action)
+                m_actionsToShortcuts.remove(oldIt.value(), i.key());
             shortcuts.insert(i.key(), i.value());
-            m_actionsToShortcuts.insert(i.value(), i.key());
+            if(!m_actionsToShortcuts.contains(i.value(), i.key()))
+                m_actionsToShortcuts.insert(i.value(), i.key());
             qDebug() << "[ActionManager] new action " << i.value() << " - assigning as [" << i.key() << "]";
         }
     }

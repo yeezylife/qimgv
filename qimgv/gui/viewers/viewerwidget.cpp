@@ -11,7 +11,6 @@ ViewerWidget::ViewerWidget(QWidget *parent)
       imageViewer(nullptr),
       videoPlayer(nullptr),
       contextMenu(nullptr),
-      videoControls(nullptr),
       currentWidget(UNSET),
       mInteractionEnabled(false),
       mWaylandCursorWorkaround(false),
@@ -44,17 +43,18 @@ ViewerWidget::ViewerWidget(QWidget *parent)
     videoPlayer = new VideoPlayerInitProxy(this);
     layout->addWidget(videoPlayer);
     videoPlayer->hide();
-    videoControls = new VideoControlsProxyWrapper(this);
+    videoControls = std::make_unique<VideoControlsProxyWrapper>(this);
 
     // tmp no wrapper
-    zoomIndicator = new ZoomIndicatorOverlayProxy(this);
+    zoomIndicator = std::make_unique<ZoomIndicatorOverlayProxy>(this);
     clickZoneOverlay = new ClickZoneOverlay(this);
 
     connect(videoPlayer, &VideoPlayer::playbackFinished, this, &ViewerWidget::onVideoPlaybackFinished);
+    connect(videoPlayer, &VideoPlayer::playbackError, this, &ViewerWidget::playbackError);
 
-    connect(videoControls, &VideoControlsProxyWrapper::seekBackward,  this, &ViewerWidget::seekBackward);
-    connect(videoControls, &VideoControlsProxyWrapper::seekForward, this, &ViewerWidget::seekForward);
-    connect(videoControls, &VideoControlsProxyWrapper::seek,      this, &ViewerWidget::seek);
+    connect(videoControls.get(), &VideoControlsProxyWrapper::seekBackward,  this, &ViewerWidget::seekBackward);
+    connect(videoControls.get(), &VideoControlsProxyWrapper::seekForward, this, &ViewerWidget::seekForward);
+    connect(videoControls.get(), &VideoControlsProxyWrapper::seek,      this, &ViewerWidget::seek);
 
     enableImageViewer();
     setInteractionEnabled(true);
@@ -88,15 +88,15 @@ void ViewerWidget::enableImageViewer() {
 
     // 防止重复连接（Qt::UniqueConnection）
     connect(imageViewer, &ImageViewerV2::durationChanged,
-            videoControls, &VideoControlsProxyWrapper::setPlaybackDuration,
+            videoControls.get(), &VideoControlsProxyWrapper::setPlaybackDuration,
             Qt::UniqueConnection);
 
     connect(imageViewer, &ImageViewerV2::frameChanged,
-            videoControls, &VideoControlsProxyWrapper::setPlaybackPosition,
+            videoControls.get(), &VideoControlsProxyWrapper::setPlaybackPosition,
             Qt::UniqueConnection);
 
     connect(imageViewer, &ImageViewerV2::animationPaused,
-            videoControls, &VideoControlsProxyWrapper::onPlaybackPaused,
+            videoControls.get(), &VideoControlsProxyWrapper::onPlaybackPaused,
             Qt::UniqueConnection);
 
     imageViewer->show();
@@ -113,15 +113,15 @@ void ViewerWidget::enableVideoPlayer() {
     videoControls->setMode(PLAYBACK_VIDEO);
 
     connect(videoPlayer, &VideoPlayer::durationChanged,
-            videoControls, &VideoControlsProxyWrapper::setPlaybackDuration,
+            videoControls.get(), &VideoControlsProxyWrapper::setPlaybackDuration,
             Qt::UniqueConnection);
 
     connect(videoPlayer, &VideoPlayer::positionChanged,
-            videoControls, &VideoControlsProxyWrapper::setPlaybackPosition,
+            videoControls.get(), &VideoControlsProxyWrapper::setPlaybackPosition,
             Qt::UniqueConnection);
 
     connect(videoPlayer, &VideoPlayer::videoPaused,
-            videoControls, &VideoControlsProxyWrapper::onPlaybackPaused,
+            videoControls.get(), &VideoControlsProxyWrapper::onPlaybackPaused,
             Qt::UniqueConnection);
 
     videoPlayer->show();
@@ -134,9 +134,9 @@ void ViewerWidget::disableImageViewer() {
         imageViewer->closeImage();
         imageViewer->hide();
         zoomIndicator->hide();
-        disconnect(imageViewer, &ImageViewerV2::durationChanged, videoControls, &VideoControlsProxyWrapper::setPlaybackDuration);
-        disconnect(imageViewer, &ImageViewerV2::frameChanged,    videoControls, &VideoControlsProxyWrapper::setPlaybackPosition);
-        disconnect(imageViewer, &ImageViewerV2::animationPaused, videoControls, &VideoControlsProxyWrapper::onPlaybackPaused);
+        disconnect(imageViewer, &ImageViewerV2::durationChanged, videoControls.get(), &VideoControlsProxyWrapper::setPlaybackDuration);
+        disconnect(imageViewer, &ImageViewerV2::frameChanged,    videoControls.get(), &VideoControlsProxyWrapper::setPlaybackPosition);
+        disconnect(imageViewer, &ImageViewerV2::animationPaused, videoControls.get(), &VideoControlsProxyWrapper::onPlaybackPaused);
     }
 }
 
@@ -144,9 +144,9 @@ void ViewerWidget::disableVideoPlayer() {
     if(currentWidget == VIDEOPLAYER) {
         currentWidget = UNSET;
         //videoControls->hide();
-        disconnect(videoPlayer, &VideoPlayer::durationChanged, videoControls, &VideoControlsProxyWrapper::setPlaybackDuration);
-        disconnect(videoPlayer, &VideoPlayer::positionChanged, videoControls, &VideoControlsProxyWrapper::setPlaybackPosition);
-        disconnect(videoPlayer, &VideoPlayer::videoPaused,     videoControls, &VideoControlsProxyWrapper::onPlaybackPaused);
+        disconnect(videoPlayer, &VideoPlayer::durationChanged, videoControls.get(), &VideoControlsProxyWrapper::setPlaybackDuration);
+        disconnect(videoPlayer, &VideoPlayer::positionChanged, videoControls.get(), &VideoControlsProxyWrapper::setPlaybackPosition);
+        disconnect(videoPlayer, &VideoPlayer::videoPaused,     videoControls.get(), &VideoControlsProxyWrapper::onPlaybackPaused);
         videoPlayer->setPaused(true);
         // even after calling hide() the player sends a few video frames
         // which paints over the imageviewer, causing corruption

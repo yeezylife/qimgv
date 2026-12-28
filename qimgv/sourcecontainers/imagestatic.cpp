@@ -19,6 +19,8 @@ void ImageStatic::loadWith(int allocationLimitMB) {
         return;
     }
 
+    if (!mDocInfo)
+        return;
     const auto mimeType = mDocInfo->mimeType().name();
     if(mimeType == "image/vnd.microsoft.icon") {
         loadICO();
@@ -238,7 +240,7 @@ bool ImageStatic::save(QString destPath) {
     }
 
     // 刷新文档信息
-    if(replacingSource) {
+    if(replacingSource && mDocInfo) {
         mDocInfo->refresh();
     }
 
@@ -306,10 +308,11 @@ bool ImageStatic::setEditedImage(std::unique_ptr<const QImage> imageEditedNew) {
 }
 
 bool ImageStatic::discardEditedImage() noexcept {
-    if(imageEdited) {
-        imageEdited.reset();
-        mEdited = false;
-        return true;
-    }
-    return false;
+    // 无条件清 mEdited: 覆盖保存后 imageEdited 已 swap 为空但 mEdited 仍为
+    // true 的形态下, 只在 imageEdited 非空时清会让 isEdited() 与 getImage()
+    // 口径不一致 (isEdited 为 true 却返回空图)
+    const bool hadEdited = imageEdited != nullptr;
+    imageEdited.reset();
+    mEdited = false;
+    return hadEdited;
 }

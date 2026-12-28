@@ -74,6 +74,10 @@ inline bool VideoPlayerInitProxy::initPlayer() {
         }
 
         if(!playerLibInitialized) {
+            if(!initErrorNotified) {
+                initErrorNotified = true;
+                emit playbackError(tr("Video player plugin not found."));
+            }
             return false;
         }
     }
@@ -83,15 +87,32 @@ inline bool VideoPlayerInitProxy::initPlayer() {
     createPlayerWidgetFn fn = reinterpret_cast<createPlayerWidgetFn>(playerLib.resolve("CreatePlayerWidget"));
     if(!fn) {
         playerInitFailed = true;
+        emit playbackError(tr("Video player plugin is incompatible."));
         return false;
     }
 
-    // 创建播放器实例
-    VideoPlayer* pl = fn();
-    if(!pl) {
-        playerInitFailed = true;
+    // 创建播放器实例: 插件构造可能抛异常 (如 libmpv 初始化失败),
+    // 不能穿过插件边界 terminate, 走已有的加载失败降级路径
+    VideoPlayer* pl = nullptr;
+    try {
+        pl = fn();
+    } catch (...) {
+        // 构造失败可能是瞬时的 (设备占用等), 不永久短路, 下次播放重试;
+        // 符号缺失 (上方) 才永久标记。提示只发一次, 成功后重置
+        if(!initErrorNotified) {
+            initErrorNotified = true;
+            emit playbackError(tr("Failed to initialize video player."));
+        }
         return false;
     }
+    if(!pl) {
+        if(!initErrorNotified) {
+            initErrorNotified = true;
+            emit playbackError(tr("Failed to initialize video player."));
+        }
+        return false;
+    }
+    initErrorNotified = false;
 
     player = pl;
 
@@ -111,6 +132,7 @@ inline bool VideoPlayerInitProxy::initPlayer() {
     connect(player, &VideoPlayer::positionChanged,   this, &VideoPlayer::positionChanged);
     connect(player, &VideoPlayer::videoPaused,       this, &VideoPlayer::videoPaused);
     connect(player, &VideoPlayer::playbackFinished,  this, &VideoPlayer::playbackFinished);
+    connect(player, &VideoPlayer::playbackError,     this, &VideoPlayer::playbackError);
 
     // 安装事件过滤器
     if(eventFilterObj)
@@ -249,6 +271,9 @@ void VideoPlayerInitProxy::installEventFilter(QObject *filterObj) {
 }
 
 void VideoPlayerInitProxy::removeEventFilter(QObject *filterObj) {
+    // 必须清掉已存指针: 否则 player 首次创建时又会把已关掉的过滤器装回去
+    if(eventFilterObj == filterObj)
+        eventFilterObj = nullptr;
     if(player)
         player->removeEventFilter(filterObj);
 }

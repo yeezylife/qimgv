@@ -1,4 +1,5 @@
 #include "documentinfo.h"
+#include <limits>
 #include "videoformats.h"
 #include <QtEndian>
 
@@ -271,7 +272,9 @@ QString DocumentInfo::formatMetadataValue(const QString &key,const QVariant &val
         double t = value.toDouble(&ok);
 
         if(ok && t>0) {
-            if(t < 1.0)
+            // t 极小时 1/t 可溢出为 inf, qRound 的 float->int 转换是 UB;
+            // 超过可表示范围时退回小数形式
+            if(t < 1.0 && 1.0/t <= static_cast<double>(std::numeric_limits<int>::max()))
                 return QString("1/%1 %2").arg(qRound(1.0/t)).arg(QObject::tr("sec"));
 
             return QString::number(t, 'f', 2) + u' ' + QObject::tr("sec");

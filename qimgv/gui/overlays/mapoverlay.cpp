@@ -1,4 +1,5 @@
 #include "mapoverlay.h"
+#include <cmath>
 #include <QPropertyAnimation>
 #include <memory>
 
@@ -13,7 +14,7 @@ public:
     // 缓存画笔/画刷，避免每次 paintEvent 重复构造
     QBrush outerBrush;
     QBrush innerBrush;
-    float xSpeedDiff, ySpeedDiff;
+    float xSpeedDiff = 0.0f, ySpeedDiff = 0.0f;
     QRectF outerRect, innerRect;
     QRectF windowRect, drawingRect;
     MapOverlay *q;
@@ -61,6 +62,11 @@ void MapOverlay::MapOverlayPrivate::moveMainImage(float xPos, float yPos) {
 
     moveInnerWidget(x, y);
 
+    // 速度为 0/非有限 (updateMap 尚未跑或 drawingRect 退化) 时没有
+    // 可靠映射, 不发伪造位置
+    if (xSpeedDiff == 0.0f || ySpeedDiff == 0.0f
+        || !std::isfinite(xSpeedDiff) || !std::isfinite(ySpeedDiff))
+        return;
     x /= -xSpeedDiff;
     y /= -ySpeedDiff;
 
@@ -156,6 +162,8 @@ void MapOverlay::paintEvent(QPaintEvent *event) {
 }
 
 void MapOverlay::updatePosition() {
+    if (!parentWidget())
+        return;
     QRect parentRect = parentWidget()->rect();
 
     int x = 0, y = 0;
@@ -195,8 +203,14 @@ bool contains(const QRectF &real, const QRectF &expected) {
 void MapOverlay::updateMap(const QRectF &drawingRect) {
     if(!isEnabled())
         return;
+    if (drawingRect.width() <= 0 || drawingRect.height() <= 0)
+        return;
 
+    if (!parentWidget())
+        return;
     const QRectF windowRect = parentWidget()->rect();
+    if (windowRect.width() <= 0 || windowRect.height() <= 0)
+        return;
 
     // 绘制区域与窗口矩形均未变时无需重算（避免每帧重复做缩放/除法/重绘）
     if(d->drawingRect == drawingRect && d->windowRect == windowRect)

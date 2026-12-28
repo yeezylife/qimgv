@@ -57,6 +57,7 @@ private:
     QStringList libDirs;
     bool playerLibInitialized = false;
     bool playerInitFailed = false;
+    bool initErrorNotified = false;
 
 private slots:
     void onSettingsChanged();

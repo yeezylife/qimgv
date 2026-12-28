@@ -22,9 +22,9 @@ DirectoryWatcherPrivate::DirectoryWatcherPrivate(DirectoryWatcher* qq, WatcherWo
     , workerThread(new QThread())
 {
     if (worker && workerThread) {
-        worker->moveToThread(workerThread.data());
-        connect(workerThread.data(), &QThread::started, this, &DirectoryWatcherPrivate::startWorker);
-        // 不再连接 finished 到 worker->deleteLater，避免与 QScopedPointer 冲突
+        worker->moveToThread(workerThread.get());
+        connect(workerThread.get(), &QThread::started, this, &DirectoryWatcherPrivate::startWorker);
+        // 不再连接 finished 到 worker->deleteLater，避免与 unique_ptr 冲突
         // 在析构函数中确保线程停止后手动 reset worker
     }
 }
@@ -36,9 +36,21 @@ DirectoryWatcherPrivate::~DirectoryWatcherPrivate()
         if (worker)
             worker->setRunning(false);
         workerThread->quit();
-        workerThread->wait(kThreadWaitMsDestructor);
+        if (!workerThread->wait(kThreadWaitMsDestructor)) {
+            // 线程卡在不可中断的系统调用里 (如断开的 SMB 目录):
+            // 删除仍在运行的 QThread 会 fatal abort, 销毁 worker 会让
+            // run() 访问已释放成员。宁可泄漏这两个对象等进程退出,
+            // 也不能 use-after-free。先断开与本对象的连接, 避免迟到
+            // 信号投递到已销毁的 DirectoryWatcherPrivate。
+            if (worker)
+                worker->disconnect();
+            workerThread->disconnect();
+            (void)worker.release();
+            (void)workerThread.release();
+            return;
+        }
     }
-    // worker 和 workerThread 由 QScopedPointer 自动清理
+    // worker 和 workerThread 由 unique_ptr 自动清理
 }
 
 void DirectoryWatcherPrivate::startWorker()
@@ -46,7 +58,7 @@ void DirectoryWatcherPrivate::startWorker()
     if (!worker)
         return;
     // 调用 run()（成员函数指针版本，避免字符串解析）
-    QMetaObject::invokeMethod(worker.data(), &WatcherWorker::run, Qt::QueuedConnection);
+    QMetaObject::invokeMethod(worker.get(), &WatcherWorker::run, Qt::QueuedConnection);
 }
 
 // ==================== DirectoryWatcher 实现 ====================

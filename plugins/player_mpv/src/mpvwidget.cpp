@@ -30,8 +30,12 @@ MpvWidget::MpvWidget(QWidget *parent, Qt::WindowFlags f)
     //mpv_set_option_string(mpv, "msg-level", "all=v");
     mpv_set_option_string(mpv, "vo", "libmpv");
 
-    if (mpv_initialize(mpv) < 0)
+    if (mpv_initialize(mpv) < 0) {
+        // 构造失败不跑析构, 先释放句柄再抛, 否则泄漏
+        mpv_terminate_destroy(mpv);
+        mpv = nullptr;
         throw std::runtime_error("could not initialize mpv context");
+    }
 
     // Request hw decoding, just for testing.
     mpv::qt::set_property(mpv, "hwdec", "auto");
@@ -52,10 +56,20 @@ MpvWidget::MpvWidget(QWidget *parent, Qt::WindowFlags f)
 }
 
 MpvWidget::~MpvWidget() {
-    makeCurrent();
-    if (mpv_gl)
+    // 先注销回调: wakeup/on_update 在 mpv 线程以裸 this 入队,
+    // 销毁期间不能再有新的入队
+    if (mpv)
+        mpv_set_wakeup_callback(mpv, nullptr, nullptr);
+    if (mpv_gl) {
+        mpv_render_context_set_update_callback(mpv_gl, nullptr, nullptr);
+        makeCurrent();
         mpv_render_context_free(mpv_gl);
-    mpv_terminate_destroy(mpv);
+        mpv_gl = nullptr;
+    }
+    if (mpv) {
+        mpv_terminate_destroy(mpv);
+        mpv = nullptr;
+    }
 }
 
 void MpvWidget::command(const QVariant& params) {
@@ -90,20 +104,55 @@ void MpvWidget::initializeGL() {
         mpv_render_param{MPV_RENDER_PARAM_INVALID, nullptr}
     };
 
-    if(mpv_render_context_create(&mpv_gl, mpv, params.data()) < 0)
-        throw std::runtime_error("failed to initialize mpv GL context");
+    // 旧 render context 应已在 aboutToBeDestroyed 时于原上下文释放;
+    // 若仍存在 (信号未达), 此处释放是兜底, 上下文可能已不匹配
+    if (mpv_gl) {
+        mpv_render_context_set_update_callback(mpv_gl, nullptr, nullptr);
+        mpv_render_context_free(mpv_gl);
+        mpv_gl = nullptr;
+    }
+    // initializeGL 在 Qt GL/事件机制内调用, 异常穿过它会 terminate;
+    // 失败时保持 mpv_gl 为空, paintGL 空守卫降级为不绘制
+    if(!mpv || mpv_render_context_create(&mpv_gl, mpv, params.data()) < 0) {
+        mpv_gl = nullptr;
+        qWarning() << "failed to initialize mpv GL context";
+        emit playbackError(tr("Failed to initialize video rendering (OpenGL)."));
+        return;
+    }
     mpv_render_context_set_update_callback(mpv_gl, MpvWidget::on_update, reinterpret_cast<void *>(this));
+    // 上下文销毁前释放 render context, 不能等到新上下文的
+    // initializeGL 里跨上下文 free。成员槽 + DirectConnection:
+    // lambda 配 UniqueConnection 是 Qt 禁止用法 (断言/无效连接)
+    disconnect(m_glCleanupConnection);
+    if (QOpenGLContext *ctx = context()) {
+        m_glCleanupConnection = connect(ctx, &QOpenGLContext::aboutToBeDestroyed,
+                                        this, &MpvWidget::cleanupGL,
+                                        Qt::DirectConnection);
+    }
+}
+
+void MpvWidget::cleanupGL() {
+    if (!mpv_gl)
+        return;
+    // aboutToBeDestroyed 时上下文未必 current, 先 makeCurrent 再释放
+    mpv_render_context_set_update_callback(mpv_gl, nullptr, nullptr);
+    makeCurrent();
+    mpv_render_context_free(mpv_gl);
+    mpv_gl = nullptr;
+    doneCurrent();
 }
 
 void MpvWidget::paintGL() {
-    static mpv_opengl_fbo mpfbo{0, 0, 0, 0};
-    static int flip_y{1};
-    static std::array<mpv_render_param, 3> params{
+    if (!mpv_gl)
+        return;
+    // 不能用 static: 多个播放器实例会互相覆盖 FBO/参数
+    mpv_opengl_fbo mpfbo{static_cast<int>(defaultFramebufferObject()), width(), height(), 0};
+    int flip_y{1};
+    std::array<mpv_render_param, 3> params{
         mpv_render_param{MPV_RENDER_PARAM_OPENGL_FBO, &mpfbo},
         mpv_render_param{MPV_RENDER_PARAM_FLIP_Y, &flip_y},
         mpv_render_param{MPV_RENDER_PARAM_INVALID, nullptr}
     };
-    mpfbo = mpv_opengl_fbo{static_cast<int>(defaultFramebufferObject()), width(), height(), 0};
     // See render_gl.h on what OpenGL environment mpv expects, and
     // other API details.
     mpv_render_context_render(mpv_gl, params.data());
@@ -125,19 +174,21 @@ void MpvWidget::handle_mpv_event(mpv_event *event) {
         return;
     // 按 reply_userdata 直接分发，避免逐属性 strcmp
     mpv_event_property *prop = reinterpret_cast<mpv_event_property*>(event->data);
+    if (!prop)
+        return;
     switch (event->reply_userdata) {
     case 2: // time-pos
-        if (prop->format == MPV_FORMAT_DOUBLE)
+        if (prop->format == MPV_FORMAT_DOUBLE && prop->data)
             emit positionChanged(static_cast<int>(*reinterpret_cast<double*>(prop->data)));
         break;
     case 1: // duration
-        if (prop->format == MPV_FORMAT_DOUBLE)
+        if (prop->format == MPV_FORMAT_DOUBLE && prop->data)
             emit durationChanged(static_cast<int>(*reinterpret_cast<double*>(prop->data)));
         else if (prop->format == MPV_FORMAT_NONE)
             emit playbackFinished();
         break;
     case 3: // pause
-        if (prop->format == MPV_FORMAT_FLAG)
+        if (prop->format == MPV_FORMAT_FLAG && prop->data)
             emit videoPaused(*reinterpret_cast<int*>(prop->data) == 1);
         break;
     default:

@@ -48,6 +48,7 @@ signals:
     void positionChanged(int value);
     void videoPaused(bool);
     void playbackFinished();
+    void playbackError(QString message);
 
 protected:
     void initializeGL() override;
@@ -59,6 +60,7 @@ protected:
 private slots:
     void on_mpv_events();
     void maybeUpdate();
+    void cleanupGL();
 
  private:
     // 缓存设备像素比，避免 paintGL 每帧调用 devicePixelRatioF()。
@@ -67,8 +69,11 @@ private slots:
     static void wakeup(void *ctx);
     static void on_update(void *ctx);
 
-    mpv_handle *mpv;
-    mpv_render_context *mpv_gl;
+    // 必须类内初始化: GL 未初始化就销毁时析构会读 mpv_gl,
+    // 未初始化指针是不定值, 传给 mpv_render_context_free 可能堆损坏
+    mpv_handle *mpv = nullptr;
+    mpv_render_context *mpv_gl = nullptr;
+    QMetaObject::Connection m_glCleanupConnection;
     int m_volume;
     qreal m_devicePixelRatio = 1.0;
 };

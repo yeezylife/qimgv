@@ -17,6 +17,9 @@ public:
     void runScript(const QString &scriptName, const std::shared_ptr<Image> &img);
     static QString runCommand(const QString& cmd);
     static void runCommandDetached(const QString& cmd);
+    // 参数表形式: 路径等外部输入不经字符串切分, 无注入/空格切分问题
+    static QString runCommand(const QString& program, const QStringList& args);
+    static void runCommandDetached(const QString& program, const QStringList& args);
     bool scriptExists(const QString& scriptName) const;
     void readScripts();
     void saveScripts();

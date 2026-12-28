@@ -60,18 +60,19 @@ void MW::setupUi() {
     layout->addWidget(centralWidget);
     
     controlsOverlay = new ControlsOverlay(docWidget);
-    infoBarFullscreen = new FullscreenInfoOverlayProxy(viewerWidget);
+    infoBarFullscreen = std::make_unique<FullscreenInfoOverlayProxy>(viewerWidget);
     sidePanel = new SidePanel(this);
     layout->addWidget(sidePanel);
     
-    imageInfoOverlay = new ImageInfoOverlayProxy(viewerWidget);
-    floatingMessage = new FloatingMessageProxy(viewerWidget);
+    imageInfoOverlay = std::make_unique<ImageInfoOverlayProxy>(viewerWidget);
+    floatingMessage = std::make_unique<FloatingMessageProxy>(viewerWidget);
     
     connect(viewerWidget, &ViewerWidget::scalingRequested, this, &MW::scalingRequested);
     // 显示矩形变化（缩放/DPI/resize/平移/CPU 缩放帧）时同步裁剪遮罩几何
     connect(viewerWidget, &ViewerWidget::imageGeometryChanged, this, &MW::updateCropOverlayGeometry);
     connect(viewerWidget, &ViewerWidget::draggedOut, this, qOverload<>(&MW::draggedOut));
     connect(viewerWidget, &ViewerWidget::playbackFinished, this, &MW::playbackFinished);
+    connect(viewerWidget, &ViewerWidget::playbackError, this, &MW::playbackError);
     connect(viewerWidget, &ViewerWidget::showScriptSettings, this, &MW::showScriptSettings);
     
     connect(this, &MW::zoomIn,        viewerWidget, &ViewerWidget::zoomIn);
@@ -187,7 +188,7 @@ void MW::closeImage() {
 
 void MW::preShowResize(QSize sz) {
     auto screens = qApp->screens();
-    if(this->windowState() != Qt::WindowNoState || !screens.count() || screens.count() <= currentDisplay)
+    if(this->windowState() != Qt::WindowNoState || currentDisplay < 0 || screens.count() <= currentDisplay)
         return;
     
     int decorationSize = frameGeometry().height() - height();
@@ -613,7 +614,7 @@ void MW::showFullScreen() {
     int _currentDisplay = static_cast<int>(screens.indexOf(currentScreen));
     
     // 如果窗口当前所在屏幕与目标屏幕不一致，则移动到目标屏幕
-    if(screens.count() > currentDisplay && currentDisplay != _currentDisplay) {
+    if(currentDisplay >= 0 && screens.count() > currentDisplay && currentDisplay != _currentDisplay) {
         const QRect targetGeom = screens.at(currentDisplay)->geometry();
         this->move(targetGeom.x(), targetGeom.y());
     }

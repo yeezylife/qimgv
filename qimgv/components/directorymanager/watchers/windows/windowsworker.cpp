@@ -285,22 +285,38 @@ WindowsWorker::WaitResult WindowsWorker::waitOnce(DWORD &bytesReturned) {
 }
 
 QVector<NotifyEvent> WindowsWorker::parseBatch(DWORD bytesReturned, const QString &directoryPath) {
-    auto notify = reinterpret_cast<PFILE_NOTIFY_INFORMATION>(buffer.data());
     QVector<NotifyEvent> batch;
-    batch.reserve(bytesReturned / 32 + 16);
-    do {
-        const auto len = notify->FileNameLength / sizeof(WCHAR);
-        if(len > 0 && len <= kMaxFileNameLength) {
+    // 不信任链式结构: 每条都校验头/文件名/下一条目落在已返回字节内,
+    // 畸形或截断数据 (网络文件系统驱动) 不能走出 buffer
+    const std::size_t total = std::min(static_cast<std::size_t>(bytesReturned),
+                                       static_cast<std::size_t>(qMax<qsizetype>(buffer.size(), 0)));
+    constexpr std::size_t headerBytes = offsetof(FILE_NOTIFY_INFORMATION, FileName);
+    if (total < headerBytes)
+        return batch;
+    batch.reserve(static_cast<qsizetype>(total / 32 + 16));
+    const auto *base = reinterpret_cast<const std::byte*>(buffer.data());
+    std::size_t offset = 0;
+    while (offset + headerBytes <= total) {
+        const auto *notify = reinterpret_cast<const FILE_NOTIFY_INFORMATION*>(base + offset);
+        const std::size_t nameBytes = notify->FileNameLength;
+        if (nameBytes > total - offset - headerBytes)
+            break;
+        const auto len = nameBytes / sizeof(WCHAR);
+        if(len > 0 && len <= static_cast<std::size_t>(kMaxFileNameLength)) {
             const QString fileName(QString::fromUtf16(
                 reinterpret_cast<const char16_t*>(notify->FileName),
                 static_cast<qsizetype>(len)));
             batch.append(NotifyEvent{directoryPath, fileName, notify->Action});
         }
-        if(notify->NextEntryOffset == 0)
+        const std::size_t next = notify->NextEntryOffset;
+        if(next == 0)
             break;
-        notify = reinterpret_cast<PFILE_NOTIFY_INFORMATION>(
-            reinterpret_cast<std::byte*>(notify) + notify->NextEntryOffset);
-    } while(true);
+        // 下一条目必须在本条目之后且头完整落在 buffer 内
+        if (next < headerBytes + nameBytes || next > total - offset - headerBytes
+            || next % alignof(FILE_NOTIFY_INFORMATION) != 0)
+            break;
+        offset += next;
+    }
     return batch;
 }
 

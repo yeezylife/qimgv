@@ -78,8 +78,10 @@ if(WIN32) # Check if we are on Windows
     elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
         target_link_options(qimgv PRIVATE "-mwindows")
     elseif(CMAKE_CXX_COMPILER_ID MATCHES ".*Clang")
-        set(CMAKE_CXX_FLAGS "$ENV{CMAKE_CXX_FLAGS} -Wno-shift-negative-value")
-        set(CMAKE_EXE_LINKER_FLAGS "$ENV{CMAKE_EXE_LINKER_FLAGS} -fuse-ld=lld")
+        # 追加而非赋值: 赋值会吞掉 workflow 经 -DCMAKE_CXX_FLAGS 传入的
+        # 警告集 / sanitizer / -march 等全部 flags (含子目录源文件)
+        string(APPEND CMAKE_CXX_FLAGS " -Wno-shift-negative-value")
+        string(APPEND CMAKE_EXE_LINKER_FLAGS " -fuse-ld=lld")
         target_link_options(qimgv PRIVATE "-mwindows")
     else()
         message(SEND_ERROR "You are using an unsupported Windows compiler! (Not MSVC or GCC)")

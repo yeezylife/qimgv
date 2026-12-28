@@ -695,6 +695,7 @@ void MW::showCropPanel() {
         sidePanel->show();
         cropOverlay->show();
         activeSidePanel = SIDEPANEL_CROP;
+        viewerWidget->setCursorAutohideSuspended(true);
         viewerWidget->fitWindow();
         setInteractionEnabled(false);
         updateCropPanelData();
@@ -710,6 +711,7 @@ void MW::hideCropPanel() {
     sidePanel->hide();
     if(activeSidePanel == SIDEPANEL_CROP) {
         cropOverlay->hide();
+        viewerWidget->setCursorAutohideSuspended(false);
         setInteractionEnabled(true);
     }
     activeSidePanel = SIDEPANEL_NONE;

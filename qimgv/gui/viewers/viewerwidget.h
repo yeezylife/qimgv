@@ -28,6 +28,8 @@ public:
     QSize sourceSize();
 
     void setInteractionEnabled(bool mode);
+    // 裁剪模式等需要持续可见光标的场景: 暂停自动隐藏并立即恢复光标
+    void setCursorAutohideSuspended(bool suspended);
     bool interactionEnabled();
 
     bool showImage(const QImage& image);
@@ -51,6 +53,7 @@ private:
 
     CurrentWidget currentWidget;
     bool mInteractionEnabled, mWaylandCursorWorkaround;
+    bool mCursorAutohideSuspended = false;
     QTimer cursorTimer;
     const int CURSOR_HIDE_TIMEOUT_MS = 1000;
     bool mIsFullscreen;

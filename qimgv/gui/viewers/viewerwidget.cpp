@@ -426,13 +426,24 @@ void ViewerWidget::mouseMoveEvent(QMouseEvent *event) {
     event->ignore();
 }
 
+void ViewerWidget::setCursorAutohideSuspended(bool suspended) {
+    mCursorAutohideSuspended = suspended;
+    if(suspended)
+        showCursor();
+}
+
 void ViewerWidget::hideCursorTimed(bool restartTimer) {
+    if(mCursorAutohideSuspended)
+        return;
     if(restartTimer || !cursorTimer.isActive())
         cursorTimer.start(CURSOR_HIDE_TIMEOUT_MS);
 }
 
 void ViewerWidget::hideCursor() {
     cursorTimer.stop();
+
+    if(mCursorAutohideSuspended)
+        return;
 
     if(!isDisplaying() || !isActiveWindow())
         return;

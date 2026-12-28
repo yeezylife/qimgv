@@ -1,6 +1,5 @@
 #include "directorywatcher_p.h"
 
-static constexpr int kThreadWaitMs = 2000;
 static constexpr int kThreadWaitMsDestructor = 3000;
 
 #if defined(_WIN32)
@@ -45,8 +44,9 @@ DirectoryWatcherPrivate::~DirectoryWatcherPrivate()
             if (worker)
                 worker->disconnect();
             workerThread->disconnect();
-            (void)worker.release();
-            (void)workerThread.release();
+            // 有意泄漏: 线程可能仍在 run() 中访问这两个对象
+            [[maybe_unused]] auto *leakedWorker = worker.release();
+            [[maybe_unused]] auto *leakedThread = workerThread.release();
             return;
         }
     }

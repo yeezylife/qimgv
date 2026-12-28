@@ -73,7 +73,7 @@ void SSideBar::paintEvent(QPaintEvent *event) {
 SSideBarItem::SSideBarItem(const QString& icon, const QString& name, QWidget *parent)
     : QWidget(parent)
 {
-    if(palette().base().color().valueF() <= 0.45)
+    if(palette().base().color().valueF() <= 0.45f)
         iconWidget.setColor(QColor(184,184,185));
     else
         iconWidget.setColor(QColor(70,70,70));

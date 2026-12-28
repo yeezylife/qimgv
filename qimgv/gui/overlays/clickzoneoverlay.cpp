@@ -108,7 +108,7 @@ void ClickZoneOverlay::paintEvent(QPaintEvent *event) {
     if (activeZone == HIGHLIGHT_NONE || !drawZones || width() <= 250)
         return;
     QPainter p(this);
-    p.setOpacity(isPressed ? 0.06f : 0.10f);
+    p.setOpacity(isPressed ? 0.06 : 0.10);
     p.setRenderHint(QPainter::SmoothPixmapTransform);   // 只在绘制时设置一次
     QBrush brush(QColor(200, 200, 200), Qt::SolidPattern);
 
@@ -124,7 +124,7 @@ void ClickZoneOverlay::paintEvent(QPaintEvent *event) {
 
 void ClickZoneOverlay::drawPixmap(QPainter &p, const QPixmap& pixmap, const QRect& rect,
                                   qreal pixHalfW, qreal pixHalfH) {
-    p.setOpacity(isPressed ? 0.37f : 0.5f);
+    p.setOpacity(isPressed ? 0.37 : 0.5);
 
     const qreal halfW = static_cast<qreal>(rect.width()) * 0.5;
     const qreal halfH = static_cast<qreal>(rect.height()) * 0.5;

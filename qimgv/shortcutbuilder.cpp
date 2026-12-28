@@ -115,7 +115,7 @@ QString ShortcutBuilder::modifierKeys(QInputEvent *event) {
         names.sort();
 
         std::vector<std::pair<QString, Qt::KeyboardModifier>> table;
-        table.reserve(names.size());
+        table.reserve(static_cast<std::size_t>(names.size()));
         for (const QString &name : names)
             table.emplace_back(name, modsMap.value(name));
         return table;

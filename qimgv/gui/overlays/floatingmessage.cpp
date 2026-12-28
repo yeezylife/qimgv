@@ -30,8 +30,8 @@ FloatingMessage::~FloatingMessage() {
     delete ui;
 }
 
-void FloatingMessage::showMessage(const QString &text, FloatingWidgetPosition position, FloatingMessageIcon icon, int duration) {
-    setPosition(position);
+void FloatingMessage::showMessage(const QString &text, FloatingWidgetPosition msgPosition, FloatingMessageIcon icon, int duration) {
+    setPosition(msgPosition);
     doShowMessage(text, icon, duration);
 }
 

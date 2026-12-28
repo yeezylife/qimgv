@@ -375,7 +375,9 @@ void Core::syncRandomizer() {
     if(model) {
         randomizer.setCount(static_cast<size_t>(model->fileCount()));
         randomizer.shuffle();
-        randomizer.setCurrent(model->indexOfFile(state.currentFilePath));
+        const int currentIndex = model->indexOfFile(state.currentFilePath);
+        if(currentIndex >= 0)
+            randomizer.setCurrent(static_cast<size_t>(currentIndex));
     }
 }
 
@@ -1509,11 +1511,13 @@ void Core::setWallpaper() {
     if((status == ERROR_SUCCESS) && (hKey != nullptr)) {
         LPCTSTR value = TEXT("WallpaperStyle");
         LPCTSTR data  = TEXT("10");
-        RegSetValueEx(hKey, value, 0, REG_SZ, (LPBYTE)data, _tcslen(data) + 1);
+        RegSetValueEx(hKey, value, 0, REG_SZ, reinterpret_cast<const BYTE *>(data),
+                      static_cast<DWORD>((_tcslen(data) + 1) * sizeof(TCHAR)));
         RegCloseKey(hKey);
     }
     std::wstring wallpaperPath = selectedPath().toStdWString();
-    SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (LPWSTR)wallpaperPath.c_str(), SPIF_UPDATEINIFILE | SPIF_SENDWININICHANGE);
+    // API 的 pvParam 是 PVOID 非 const, 但 SPI_SETDESKWALLPAPER 只读该字符串
+    SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, const_cast<LPWSTR>(wallpaperPath.c_str()), SPIF_UPDATEINIFILE | SPIF_SENDWININICHANGE);
 #else
     auto session = qgetenv("DESKTOP_SESSION").toLower();
     if(session.contains("plasma"))

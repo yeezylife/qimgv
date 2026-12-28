@@ -1,15 +1,15 @@
 #include "resizedialog.h"
 #include "ui_resizedialog.h"
 
-ResizeDialog::ResizeDialog(QSize originalSize,  QWidget *parent) :
+ResizeDialog::ResizeDialog(QSize sourceSize,  QWidget *parent) :
     QDialog(parent),
     ui(new Ui::ResizeDialog)
 {
     ui->setupUi(this);
     setWindowModality(Qt::ApplicationModal);
     
-    this->originalSize = originalSize;
-    targetSize = originalSize;
+    originalSize = sourceSize;
+    targetSize = sourceSize;
     desktopSize = qApp->primaryScreen()->size();
     
     initializeDialog();

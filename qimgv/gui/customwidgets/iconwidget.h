@@ -28,7 +28,7 @@ public:
     void setIconOffset(int x, int y); 
 
     void setColorMode(IconColorMode mode);
-    void setColor(QColor color);
+    void setColor(QColor newColor);
     QSize minimumSizeHint() const override;
 
 protected:

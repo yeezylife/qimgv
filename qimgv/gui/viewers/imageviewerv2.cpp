@@ -1075,7 +1075,7 @@ void ImageViewerV2::scroll(int dx, int dy, bool animated)
 
 void ImageViewerV2::scrollSmooth(int dx, int dy)
 {
-    auto updateAnimation = [this](QPropertyAnimation* animation, int current, int delta) {
+    auto updateAnimation = [](QPropertyAnimation* animation, int current, int delta) {
         if (!delta)
             return;
 
@@ -1202,7 +1202,7 @@ void ImageViewerV2::requestScaling()
     const QSize requested = scaledSizeR();
     if (requested.isEmpty())
         return;
-    if (lastRequestedScale > 0 && qFuzzyCompare(1.0 + scale, 1.0 + lastRequestedScale)) {
+    if (lastRequestedScale > 0 && qFuzzyCompare(1.0 + scale, 1.0 + static_cast<qreal>(lastRequestedScale))) {
         // avoid repeated identical scale requests
         return;
     }
@@ -1372,7 +1372,7 @@ void ImageViewerV2::doZoom(float newScale, bool center)
         centerOn(sceneCenterBefore);
 
     update();
-    emit scaleChanged(newScale, mSilentScaleChange);
+    emit scaleChanged(static_cast<qreal>(newScale), mSilentScaleChange);
 }
 
 // ============================================================================
@@ -1955,7 +1955,7 @@ void ImageViewerV2::handleMouseWheelScroll(QWheelEvent* event)
     if ((delta < 0 && imgRect.bottom() > height() + 2) ||
         (delta > 0 && imgRect.top() < -2)) {
         event->accept();
-        scroll(0, qRound(-delta * WHEEL_SCROLL_MULTIPLIER * settings->mouseScrollingSpeed()), true);
+        scroll(0, qRound(-delta * WHEEL_SCROLL_MULTIPLIER * static_cast<qreal>(settings->mouseScrollingSpeed())), true);
     } else {
         event->ignore();
     }

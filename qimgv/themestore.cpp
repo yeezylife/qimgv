@@ -212,7 +212,7 @@ void ColorScheme::setBaseColors(BaseColorScheme base) {
 void ColorScheme::createColorVariants() {
     // Optimization: Cache frequently accessed values to avoid repeated function calls
     const int widgetValue = widget.value();
-    const qreal widgetValueF = widget.valueF();
+    const float widgetValueF = widget.valueF();
 
     if(widgetValueF <= 0.45f) { // dark theme
         // regular buttons - from widget bg

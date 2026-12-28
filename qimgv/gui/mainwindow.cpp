@@ -192,7 +192,7 @@ void MW::preShowResize(QSize sz) {
         return;
     
     int decorationSize = frameGeometry().height() - height();
-    float maxSzMulti = static_cast<float>(settings->autoResizeLimit()) / 100.f;
+    const qreal maxSzMulti = settings->autoResizeLimit() / 100.0;
     QRect availableGeom = screens.at(currentDisplay)->availableGeometry();
     QSize maxSz = availableGeom.size() * maxSzMulti;
     maxSz.setHeight(maxSz.height() - decorationSize);
@@ -904,10 +904,10 @@ void MW::onInfoUpdated() {
     }
 }
 
-void MW::setExifInfo(const QHash<QString, QString> &info) {
-    m_exifInfo = info;
+void MW::setExifInfo(const QHash<QString, QString> &exifInfo) {
+    m_exifInfo = exifInfo;
     if(imageInfoOverlay)
-        imageInfoOverlay->setExifInfo(info);  // proxy 内部 stateBuf 始终更新
+        imageInfoOverlay->setExifInfo(exifInfo);  // proxy 内部 stateBuf 始终更新
 }
 
 void MW::showMessageDirectory(const QString& dirName) {

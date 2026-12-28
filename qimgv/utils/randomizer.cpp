@@ -1,10 +1,12 @@
 #include "randomizer.h"
 
-Randomizer::Randomizer() : currentIndex(0), remainingInRound(0), rng(std::chrono::steady_clock::now().time_since_epoch().count()) {
+Randomizer::Randomizer() : currentIndex(0), remainingInRound(0), rng(static_cast<std::mt19937::result_type>(
+              std::chrono::steady_clock::now().time_since_epoch().count())) {
     setCount(0);
 }
 
-Randomizer::Randomizer(size_t _count) : currentIndex(0), remainingInRound(0), rng(std::chrono::steady_clock::now().time_since_epoch().count()) {
+Randomizer::Randomizer(size_t _count) : currentIndex(0), remainingInRound(0), rng(static_cast<std::mt19937::result_type>(
+              std::chrono::steady_clock::now().time_since_epoch().count())) {
     setCount(_count);
 }
 

@@ -159,7 +159,7 @@ void ViewerWidget::disableVideoPlayer() {
 
 void ViewerWidget::onScaleChanged(qreal scale, bool silent) {
     zoomIndicator->setScale(scale);   // 始终同步比例数值
-    if(scale == 1.0f) {
+    if(scale == 1.0) {
         zoomIndicator->hide();
         return;
     }

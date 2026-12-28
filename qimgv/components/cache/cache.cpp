@@ -3,7 +3,7 @@
 #include <utility>
 
 Cache::Cache(size_t maxSize, size_t maxBytes)
-    : mMaxCacheSize(maxSize)
+    : mMaxCacheSize(static_cast<qsizetype>(maxSize))
     , mMaxBytes(maxBytes)
 {
 }

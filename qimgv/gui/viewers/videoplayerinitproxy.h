@@ -55,9 +55,11 @@ private:
 
     QString libFile;
     QStringList libDirs;
+#ifdef USE_MPV
     bool playerLibInitialized = false;
     bool playerInitFailed = false;
     bool initErrorNotified = false;
+#endif
 
 private slots:
     void onSettingsChanged();

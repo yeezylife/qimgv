@@ -101,7 +101,7 @@ void WindowsWorker::setReadyPath(const QString& path) {
 
 HANDLE WindowsWorker::openDirectoryHandle(const QString& path) {
     HANDLE hDir = INVALID_HANDLE_VALUE;
-    int delay = 10;  // 指数退避起始
+    unsigned long delay = 10;  // 指数退避起始
 
     while (isRunning.load(std::memory_order_acquire) && hDir == INVALID_HANDLE_VALUE) {
         hDir = CreateFileW(
@@ -116,7 +116,7 @@ HANDLE WindowsWorker::openDirectoryHandle(const QString& path) {
         if (hDir == INVALID_HANDLE_VALUE) {
             if (GetLastError() == ERROR_SHARING_VIOLATION) {
                 QThread::msleep(delay);
-                delay = std::min(delay * 2, 200);
+                delay = std::min(delay * 2, 200UL);
             } else {
                 break;
             }

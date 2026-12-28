@@ -6,13 +6,15 @@
     #define QIMGV_PLAYER_PLUGIN ""
 #endif
 
-// 常量定义
+// 常量定义（按平台守卫，否则另一平台上是未用变量，-Werror 会拦）
 static constexpr const char* PLUGIN_FILE_NAME = QIMGV_PLAYER_PLUGIN;
-static constexpr const char* PLUGIN_SUBDIR = "plugins";
+#ifdef _WIN32
 static constexpr const char* WINDOWS_PLUGIN_DIR = "plugins";
+#else
 static constexpr const char* LINUX_PLUGIN_DIR = "../lib/qimgv";
 static constexpr const char* LINUX_ALT_PLUGIN_DIR1 = "/usr/lib/qimgv";
 static constexpr const char* LINUX_ALT_PLUGIN_DIR2 = "/usr/lib64/qimgv";
+#endif
 
 VideoPlayerInitProxy::VideoPlayerInitProxy(QWidget *parent)
     : VideoPlayer(parent)
@@ -50,9 +52,7 @@ bool VideoPlayerInitProxy::isInitialized() {
 }
 
 inline bool VideoPlayerInitProxy::initPlayer() {
-#ifndef USE_MPV
-    return false;
-#endif
+#ifdef USE_MPV
     // 如果已经初始化，直接返回
     if(player)
         return true;
@@ -139,6 +139,9 @@ inline bool VideoPlayerInitProxy::initPlayer() {
         player->installEventFilter(eventFilterObj);
 
     return true;
+#else
+    return false;
+#endif
 }
 
 bool VideoPlayerInitProxy::showVideo(QString file) {

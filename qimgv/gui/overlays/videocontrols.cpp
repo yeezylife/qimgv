@@ -79,27 +79,27 @@ void VideoControls::setPlaybackDuration(int duration) {
     ui->positionLabel->setText("");
 }
 
-void VideoControls::setPlaybackPosition(int position) {
-    if(position == lastPosition && mode == lastPositionMode)
+void VideoControls::setPlaybackPosition(int newPosition) {
+    if(newPosition == lastPosition && mode == lastPositionMode)
         return;
-    QString positionStr = formatSeconds(position, mode, true);
+    QString positionStr = formatSeconds(newPosition, mode, true);
     ui->positionLabel->setText(positionStr);
     ui->seekBar->blockSignals(true);
-    ui->seekBar->setValue(position);
+    ui->seekBar->setValue(newPosition);
     ui->seekBar->blockSignals(false);
-    lastPosition = position;
+    lastPosition = newPosition;
     lastPositionMode = mode;
 }
 
-void VideoControls::onPlaybackPaused(bool mode) {
-    if(mode)
+void VideoControls::onPlaybackPaused(bool paused) {
+    if(paused)
         ui->pauseButton->setIconPath(":res/icons/common/buttons/videocontrols/play24.png");
     else
         ui->pauseButton->setIconPath(":res/icons/common/buttons/videocontrols/pause24.png");
 }
 
-void VideoControls::onVideoMuted(bool mode) {
-    if(mode)
+void VideoControls::onVideoMuted(bool muted) {
+    if(muted)
         ui->muteButton->setIconPath(":res/icons/common/buttons/videocontrols/mute-on24.png");
     else
         ui->muteButton->setIconPath(":res/icons/common/buttons/videocontrols/mute-off24.png");

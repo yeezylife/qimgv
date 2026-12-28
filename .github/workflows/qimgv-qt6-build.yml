@@ -109,7 +109,6 @@ jobs:
             --no-translations \
             --no-system-d3d-compiler \
             --no-opengl-sw \
-            --no-network \
             --compiler-runtime \
             --dir "$TARGET" \
             "$TARGET/qimgv.exe"
@@ -146,9 +145,9 @@ jobs:
             fi
           done
           cd - >/dev/null
-          # 本应用不使用网络 / QML 触控 / SVG 图标引擎，删除对应插件目录（Qt6Network 已由 --no-network 排除，此处兜底）
+          # 删除不需要的插件目录。注意 Qt6Network.dll 是 exe 的传递链接依赖
+          # (CanvasPainter/Quick 链入), 删掉会启动报找不到 DLL, 必须保留
           rm -rf "$TARGET/tls" "$TARGET/networkinformation" "$TARGET/generic" "$TARGET/iconengines"
-          rm -f "$TARGET/Qt6Network.dll"
           echo "imageformats 已剪裁为: ${KEEP_IMAGE_FORMATS[*]}"
           
           # 拷贝我们自己编译的视频插件（mpv 后端）
@@ -201,7 +200,9 @@ jobs:
                   
                   deps = get_ntldd_deps(f_path)
                   for d in deps:
-                      d_name = os.path.basename(d)
+                      # ntldd 输出 Windows 反斜杠路径, MSYS python 的
+                      # os.path.basename 不认反斜杠为分隔符, 需手动切分
+                      d_name = d.replace(chr(92), "/").rsplit("/", 1)[-1]
                       dest = os.path.join(target_dir, d_name)
                       
                       if not os.path.exists(dest):

@@ -10,7 +10,6 @@ target_sources(qimgv PRIVATE
     script.cpp
     sleep.cpp
     stuff.cpp
-    wallpapersetter.cpp
     fileoperations.cpp
     win11window.cpp
 )

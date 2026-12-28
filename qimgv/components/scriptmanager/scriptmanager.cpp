@@ -28,6 +28,11 @@ void ScriptManager::runScript(const QString &scriptName, const std::shared_ptr<I
         QProcess exec(this);
 
         auto arguments = splitCommandLine(script.command);
+        // 纯空格 / "" 之类命令切分后为空表, takeAt(0) 越界
+        if(arguments.isEmpty() || arguments.first().isEmpty()) {
+            emit error(tr("Script command is empty."));
+            return;
+        }
         processArguments(arguments, img);
         QString program = arguments.takeAt(0);
 
@@ -55,22 +60,37 @@ void ScriptManager::runScript(const QString &scriptName, const std::shared_ptr<I
 }
 
 QString ScriptManager::runCommand(const QString& cmd) {
-    QProcess exec;
     QStringList cmdSplit = splitCommandLine(cmd);
-    exec.start(cmdSplit.takeAt(0), cmdSplit);
-    exec.waitForFinished(2000);
+    if(cmdSplit.isEmpty() || cmdSplit.first().isEmpty())
+        return QString();
+    return runCommand(cmdSplit.takeAt(0), cmdSplit);
+}
+
+QString ScriptManager::runCommand(const QString& program, const QStringList& args) {
+    QProcess exec;
+    exec.start(program, args);
+    if(!exec.waitForFinished(2000)) {
+        exec.kill();
+        exec.waitForFinished(1000);
+    }
     return exec.readAllStandardOutput();
 }
 
 void ScriptManager::runCommandDetached(const QString& cmd) {
     QStringList cmdSplit = splitCommandLine(cmd);
-    QProcess::startDetached(cmdSplit.takeAt(0), cmdSplit);
+    if(cmdSplit.isEmpty() || cmdSplit.first().isEmpty())
+        return;
+    runCommandDetached(cmdSplit.takeAt(0), cmdSplit);
+}
+
+void ScriptManager::runCommandDetached(const QString& program, const QStringList& args) {
+    QProcess::startDetached(program, args);
 }
 
 // TODO: what if filename contains one of the tags?
 void ScriptManager::processArguments(QStringList &cmd, const std::shared_ptr<Image> &img) const {
     for (auto& i : cmd) {
-        if(i.contains("%file%"))
+        if(img && i.contains("%file%"))
             i.replace("%file%", img->filePath());
 #ifdef __WIN32
         // force "\" as a directory separator
@@ -87,40 +107,44 @@ QStringList ScriptManager::splitCommandLine(const QString &cmdLine) {
     QStringList list;
     QString arg;
     arg.reserve(cmdLine.size());
-    bool escape = false;
+    // tokenStarted 区分「无参数」与「空参数」: "" 应保留为一个空参数,
+    // 否则纯 "" 命令切分后为空表, 调用方 takeAt(0) 越界
+    bool tokenStarted = false;
     enum State : std::uint8_t { Idle, Arg, QuotedArg } state = Idle;
-    
+
     for (QChar c : cmdLine) {
         switch (state) {
         case Idle:
-            if(!escape && c == '"')
+            if(c == '"') {
                 state = QuotedArg;
-            else if (escape || !c.isSpace()) {
+                tokenStarted = true;
+            } else if (!c.isSpace()) {
                 arg += c;
                 state = Arg;
+                tokenStarted = true;
             }
             break;
         case Arg:
-            if(!escape && c == '"')
+            if(c == '"')
                 state = QuotedArg;
-            else if(escape || !c.isSpace())
+            else if(!c.isSpace())
                 arg += c;
             else {
                 list << arg;
                 arg.clear();
+                tokenStarted = false;
                 state = Idle;
             }
             break;
         case QuotedArg:
-            if(!escape && c == '"')
-                state = arg.isEmpty() ? Idle : Arg;
+            if(c == '"')
+                state = Arg;
             else
                 arg += c;
             break;
         }
-        escape = false;
     }
-    if(!arg.isEmpty())
+    if(tokenStarted)
         list << arg;
     return list;
 }

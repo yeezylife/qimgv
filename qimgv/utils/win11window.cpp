@@ -1,5 +1,7 @@
 #include "win11window.h"
 
+#if defined(_WIN32)
+
 #include <bit>
 
 #define WIN32_LEAN_AND_MEAN
@@ -36,18 +38,29 @@ void winSetFullscreenChrome(WId winId, bool fullscreen, FullscreenChromeState& s
     // 用 std::bit_cast 按位转换，避免 reinterpret_cast 触发
     // clang-tidy 的 performance-no-int-to-ptr 告警
     const HWND hwnd = std::bit_cast<HWND>(winId);
-    if (!hwnd)
+    if (!hwnd) {
+        // 退出全屏时窗口已消失: 保存值无处恢复, 清掉避免写到下一个窗口
+        if (!fullscreen)
+            state.saved = false;
         return;
+    }
 
     constexpr DWORD attrSize = sizeof(DWORD);
 
     if (fullscreen) {
-        // 记录进入全屏前的 DWM 状态，供退出全屏时恢复
-        DwmGetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE,
-                              &state.cornerPref, attrSize);
-        DwmGetWindowAttribute(hwnd, DWMWA_BORDER_COLOR,
-                              &state.borderColor, attrSize);
-        state.saved = true;
+        // 记录进入全屏前的 DWM 状态，供退出全屏时恢复。
+        // 重复进入全屏时不能覆盖: 此时读到的已是禁用后的值。
+        if (!state.saved) {
+            // 先重置为默认值: state 跨周期复用时旧值不能冒充本次读数;
+            // 读取失败时保留默认值 (DEFAULT), 退出时仍能恢复
+            state.cornerPref = 0;
+            state.borderColor = 0xFFFFFFFFu;
+            DwmGetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE,
+                                  &state.cornerPref, attrSize);
+            DwmGetWindowAttribute(hwnd, DWMWA_BORDER_COLOR,
+                                  &state.borderColor, attrSize);
+            state.saved = true;
+        }
 
         // 全屏时禁用 DWM 圆角，避免屏幕四角露出白色圆角；同时去掉 1px 边框
         disableFullscreenChrome(hwnd, attrSize);
@@ -68,3 +81,11 @@ void winDisableFullscreenChrome(WId winId) {
 
     disableFullscreenChrome(hwnd, sizeof(DWORD));
 }
+
+#else // !_WIN32
+
+// 非 Windows 平台无 DWM 全屏圆角/边框问题, 空实现使调用方无需平台守卫
+void winSetFullscreenChrome(WId, bool, FullscreenChromeState&) {}
+void winDisableFullscreenChrome(WId) {}
+
+#endif // _WIN32

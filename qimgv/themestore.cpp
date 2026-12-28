@@ -1,4 +1,5 @@
 #include "themestore.h"
+#include <QPointer>
 
 #include <QGuiApplication>
 #include <QCoreApplication>
@@ -75,13 +76,18 @@ namespace {
 
     // 首次请求动态主题时注册调色板变化监听, 之后缓存一直有效直到系统主题变化
     void registerPaletteListener() {
-        static bool registered = false;
-        if (registered)
+        // 按 app 实例记录而非一次性闩锁: 首次调用时 app 尚不存在不能
+        // 永久放弃注册, app 重建 (测试) 时也要重新挂
+        // QPointer 在 app 析构时自动清零, 避免新 app 复用同一地址的 ABA 误判
+        static QPointer<QGuiApplication> registeredFor;
+        auto *guiApp = qobject_cast<QGuiApplication *>(QCoreApplication::instance());
+        if (!guiApp || registeredFor == guiApp)
             return;
-        registered = true;
-        if (auto *guiApp = qobject_cast<QGuiApplication *>(QCoreApplication::instance()))
-            // 过滤器以 app 为父对象, 随应用生命周期存活
-            guiApp->installEventFilter(new PaletteEventListener(guiApp));
+        registeredFor = guiApp;
+        // 新 app 调色板可能不同, 旧缓存不能沿用
+        invalidateDynamicThemeCaches();
+        // 过滤器以 app 为父对象, 随应用生命周期存活
+        guiApp->installEventFilter(new PaletteEventListener(guiApp));
     }
 }
 

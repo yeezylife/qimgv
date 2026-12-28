@@ -3,6 +3,7 @@
 #include <QHash>
 #include <QFile>
 #include <QTextStream>
+#include <cmath>
 
 Settings *settings = nullptr;
 
@@ -450,8 +451,8 @@ bool Settings::showChangelogs() {
 qreal Settings::backgroundOpacity() {
     bool ok = false;
     qreal value = settingsConf->value("backgroundOpacity", 1.0).toReal(&ok);
-    if(!ok)
-        return 0.0;
+    if(!ok || std::isnan(value))
+        return 1.0;
     if(value > 1.0)
         return 1.0;
     if(value < 0.0)
@@ -460,6 +461,8 @@ qreal Settings::backgroundOpacity() {
 }
 
 void Settings::setBackgroundOpacity(qreal value) {
+    if(std::isnan(value))
+        return;
     if(value > 1.0)
         value = 1.0;
     else if(value < 0.0)
@@ -508,11 +511,11 @@ void Settings::setPlayVideoSounds(bool mode) {
 }
 //------------------------------------------------------------------------------
 void Settings::setVolume(int vol) {
-    stateConf->setValue("volume", vol);
+    stateConf->setValue("volume", qBound(0, vol, 100));
 }
 
 int Settings::volume() {
-    return stateConf->value("volume", 100).toInt();
+    return qBound(0, stateConf->value("volume", 100).toInt(), 100);
 }
 //------------------------------------------------------------------------------
 int Settings::panelPreviewsSize() {
@@ -593,11 +596,12 @@ void Settings::setPanelFullscreenOnly(bool mode) {
 }
 //------------------------------------------------------------------------------
 int Settings::lastDisplay() {
-    return stateConf->value("lastDisplay", 0).toInt();
+    // 负值会让 mainwindow 的 screens.at(currentDisplay) 越界 (守卫只查上界)
+    return qMax(0, stateConf->value("lastDisplay", 0).toInt());
 }
 
 void Settings::setLastDisplay(int display) {
-    stateConf->setValue("lastDisplay", display);
+    stateConf->setValue("lastDisplay", qMax(0, display));
 }
 //------------------------------------------------------------------------------
 PanelPosition Settings::panelPosition() {
@@ -715,6 +719,7 @@ void Settings::readShortcuts(QHash<QString, QString> &shortcuts) {
         return;
     }
     
+    shortcuts.clear();
     settingsConf->beginGroup("Controls");
     QStringList in, pair;
     in = settingsConf->value("shortcuts").toStringList();
@@ -756,7 +761,13 @@ void Settings::readScripts(QHash<QString, Script> &scripts) {
     
     scripts.clear();
     settingsConf->beginGroup("Scripts");
-    int size = settingsConf->beginReadArray("script");
+    // ini 中 size 被写成极大值时避免长时间空转; 截断后禁止 saveScripts
+    // 回写, 否则超出部分的脚本会被永久丢弃
+    const int total = settingsConf->beginReadArray("script");
+    mScriptsTruncated = total > 10000;
+    if (mScriptsTruncated)
+        qWarning() << "Scripts array truncated:" << total << "> 10000, saving disabled";
+    const int size = qMin(total, 10000);
     for(int i=0; i < size; i++) {
         settingsConf->setArrayIndex(i);
         QString name = settingsConf->value("name").toString();
@@ -772,6 +783,11 @@ void Settings::readScripts(QHash<QString, Script> &scripts) {
 }
 
 void Settings::saveScripts(const QHash<QString, Script> &scripts) {
+    if (mScriptsTruncated) {
+        qWarning() << "Refusing to save scripts: config was truncated on read";
+        emit scriptsSaveRefused();
+        return;
+    }
     settingsConf->beginGroup("Scripts");
     settingsConf->beginWriteArray("script");
     QHashIterator<QString, Script> i(scripts);
@@ -859,11 +875,11 @@ void Settings::setPlacesPanelTreeExpanded(bool mode) {
 }
 //------------------------------------------------------------------------------
 int Settings::placesPanelWidth() {
-    return stateConf->value("placesPanelWidth", 260).toInt();
+    return qBound(0, stateConf->value("placesPanelWidth", 260).toInt(), 10000);
 }
 
 void Settings::setPlacesPanelWidth(int width) {
-    stateConf->setValue("placesPanelWidth", width);
+    stateConf->setValue("placesPanelWidth", qBound(0, width, 10000));
 }
 //------------------------------------------------------------------------------
 void Settings::setSlideshowInterval(int ms) {

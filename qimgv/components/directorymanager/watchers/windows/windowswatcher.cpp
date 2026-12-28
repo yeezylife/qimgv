@@ -9,7 +9,7 @@ constexpr int kMaxRenameQueueSize = 128;   // 重命名配对队列上限，防�
 WindowsWatcherPrivate::WindowsWatcherPrivate(WindowsWatcher* qq)
     : DirectoryWatcherPrivate(static_cast<DirectoryWatcher*>(qq), new WindowsWorker())
 {
-    auto windowsWorker = static_cast<WindowsWorker*>(worker.data());
+    auto windowsWorker = static_cast<WindowsWorker*>(worker.get());
     // 排队连接需要 QVector<NotifyEvent> 的元类型
     qRegisterMetaType<QVector<NotifyEvent>>("QVector<NotifyEvent>");
     connect(windowsWorker, &WindowsWorker::notifyEvents, this, &WindowsWatcherPrivate::dispatchNotify);
@@ -84,8 +84,8 @@ WindowsWatcher::WindowsWatcher(QObject* parent)
     : DirectoryWatcher(new WindowsWatcherPrivate(this))
 {
     Q_D(WindowsWatcher);
-    auto windowsWorker = static_cast<WindowsWorker*>(d->worker.data());
-    connect(windowsWorker, &WindowsWorker::finished, d->workerThread.data(), &QThread::quit);
+    auto windowsWorker = static_cast<WindowsWorker*>(d->worker.get());
+    connect(windowsWorker, &WindowsWorker::finished, d->workerThread.get(), &QThread::quit);
     connect(windowsWorker, &WindowsWorker::watchPathReady,
             this, &DirectoryWatcher::watchPathReady);
     connect(windowsWorker, &WindowsWorker::watchPathFailed,
@@ -100,7 +100,7 @@ bool WindowsWatcher::isWatchPathReady(const QString &path) const
 {
     Q_D(const WindowsWatcher);
     const auto *windowsWorker =
-        static_cast<const WindowsWorker*>(d->worker.data());
+        static_cast<const WindowsWorker*>(d->worker.get());
     return windowsWorker && windowsWorker->isWatchPathReady(path);
 }
 
@@ -109,7 +109,7 @@ void WindowsWatcher::setWatchPath(const QString &path)
     Q_D(WindowsWatcher);
     DirectoryWatcher::setWatchPath(path);
 
-    auto windowsWorker = static_cast<WindowsWorker*>(d->worker.data());
+    auto windowsWorker = static_cast<WindowsWorker*>(d->worker.get());
     if (windowsWorker) {
         windowsWorker->setWatchPath(path);
     }
@@ -120,7 +120,7 @@ void WindowsWatcher::requestWatchPath(const QString& path)
     Q_D(WindowsWatcher);
     DirectoryWatcher::setWatchPath(path);
 
-    auto windowsWorker = static_cast<WindowsWorker*>(d->worker.data());
+    auto windowsWorker = static_cast<WindowsWorker*>(d->worker.get());
     if (windowsWorker) {
         // 直接调用而非 invokeMethod，避免依赖事件队列
         windowsWorker->requestDirectoryHandle(path);

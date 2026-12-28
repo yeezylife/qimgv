@@ -21,6 +21,7 @@ VideoPlayerMpv::VideoPlayerMpv(QWidget *parent) : VideoPlayer(parent), m_paused(
     connect(m_mpv, &MpvWidget::positionChanged,  this, &VideoPlayer::positionChanged);
     connect(m_mpv, &MpvWidget::videoPaused,      this, &VideoPlayer::videoPaused);
     connect(m_mpv, &MpvWidget::playbackFinished, this, &VideoPlayer::playbackFinished);
+    connect(m_mpv, &MpvWidget::playbackError,    this, &VideoPlayer::playbackError);
 }
 
 bool VideoPlayerMpv::showVideo(const QString &file) {

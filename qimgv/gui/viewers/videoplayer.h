@@ -28,6 +28,7 @@ signals:
     void positionChanged(int value);
     void videoPaused(bool);
     void playbackFinished();
+    void playbackError(QString message);
 
 public slots:
     virtual void show();

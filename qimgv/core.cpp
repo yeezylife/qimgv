@@ -93,6 +93,9 @@ Core::Core()
     readSettings();
     slideshowTimer.setSingleShot(true);
     connect(settings, &Settings::settingsChanged, this, &Core::readSettings);
+    connect(settings, &Settings::scriptsSaveRefused, this, [this]() {
+        mw->showMessage(tr("Scripts not saved: config has too many entries."), 4000);
+    });
 
     lastClipboardSaveFormat = appSettings.value("clipboard/saveFormat", "jxl").toString().toLower();
     if(lastClipboardSaveFormat.isEmpty())
@@ -176,6 +179,9 @@ void Core::connectComponents() {
     connect(mw.get(), &MW::draggedOut,            this, &Core::onDraggedOut);
 
     connect(mw.get(), &MW::playbackFinished, this, &Core::onPlaybackFinished);
+    connect(mw.get(), &MW::playbackError, this, [this](const QString &message) {
+        mw->showMessage(message, 4000);
+    });
 
     connect(mw.get(), &MW::scalingRequested, this, &Core::scalingRequest);
     connect(model->scaler, &Scaler::scalingFinished, this, &Core::onScalingFinished);
@@ -1054,9 +1060,9 @@ void Core::showInDirectory() {
 #if defined(__linux__) || defined(__FreeBSD__)
     QString fm = ScriptManager::runCommand("xdg-mime query default inode/directory");
     if(fm.contains("dolphin"))
-        ScriptManager::runCommandDetached("dolphin --select " + path);
+        ScriptManager::runCommandDetached("dolphin", {"--select", path});
     else if(fm.contains("nautilus"))
-        ScriptManager::runCommandDetached("nautilus --select " + path);
+        ScriptManager::runCommandDetached("nautilus", {"--select", path});
     else
         QDesktopServices::openUrl(QUrl::fromLocalFile(model->directoryPath()));
 #elif __WIN32
@@ -1064,15 +1070,15 @@ void Core::showInDirectory() {
     args << "/select," << QDir::toNativeSeparators(path);
     QProcess::startDetached("explorer", args);
 #elif __APPLE__
+    // 路径经 argv 传入而非拼进 AppleScript 字面量, 含引号的文件名不能注入脚本
     QStringList args;
-    args << "-e";
-    args << "tell application \"Finder\"";
-    args << "-e";
-    args << "activate";
-    args << "-e";
-    args << "select POSIX file \""+path+"\"";
-    args << "-e";
-    args << "end tell";
+    args << "-e" << "on run argv";
+    args << "-e" << "tell application \"Finder\"";
+    args << "-e" << "activate";
+    args << "-e" << "select POSIX file (item 1 of argv)";
+    args << "-e" << "end tell";
+    args << "-e" << "end run";
+    args << "--" << path;
     QProcess::startDetached("osascript", args);
 #else
     QDesktopServices::openUrl(QUrl::fromLocalFile(model->directoryPath()));
@@ -1511,9 +1517,10 @@ void Core::setWallpaper() {
 #else
     auto session = qgetenv("DESKTOP_SESSION").toLower();
     if(session.contains("plasma"))
-        ScriptManager::runCommand("plasma-apply-wallpaperimage \"" + selectedPath() + "\"");
+        ScriptManager::runCommand("plasma-apply-wallpaperimage", {selectedPath()});
     else if(session.contains("gnome"))
-        ScriptManager::runCommand("gsettings set org.gnome.desktop.background picture-uri \"" + selectedPath() + "\"");
+        ScriptManager::runCommand("gsettings",
+            {"set", "org.gnome.desktop.background", "picture-uri", selectedPath()});
     else
         mw->showMessage("Action is not supported in your desktop session (\"" + session + "\")", 3000);
 #endif

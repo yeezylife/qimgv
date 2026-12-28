@@ -9,6 +9,7 @@
 #include "gui/overlays/clickzoneoverlay.h"
 #include "gui/contextmenu.h"
 #include <QPointer>
+#include <memory>
 
 class ImageAnimated;
 
@@ -41,8 +42,8 @@ private:
     QPointer<ImageViewerV2> imageViewer;
     QPointer<VideoPlayerInitProxy> videoPlayer;
     QPointer<ContextMenu> contextMenu;
-    VideoControlsProxyWrapper *videoControls;
-    ZoomIndicatorOverlayProxy *zoomIndicator;
+    std::unique_ptr<VideoControlsProxyWrapper> videoControls;
+    std::unique_ptr<ZoomIndicatorOverlayProxy> zoomIndicator;
     ClickZoneOverlay *clickZoneOverlay;
 
     void enableImageViewer();
@@ -88,6 +89,7 @@ signals:
     void toggleTransparencyGrid();
     void draggedOut();
     void playbackFinished();
+    void playbackError(QString message);
     void toggleLockZoom();
     void toggleLockView();
     void showScriptSettings();

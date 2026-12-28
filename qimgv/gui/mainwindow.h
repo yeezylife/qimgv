@@ -16,6 +16,7 @@
 #include <QWheelEvent>
 #include <QEvent>
 #include <QPointer>
+#include <memory>
 #include <QImage>
 #include "gui/customwidgets/floatingwidgetcontainer.h"
 #include "gui/viewers/viewerwidget.h"
@@ -107,13 +108,13 @@ private:
     CopyOverlay *copyOverlay = nullptr;
     SaveConfirmOverlay *saveOverlay = nullptr;
     RenameOverlay *renameOverlay = nullptr;
-    FloatingMessageProxy *floatingMessage = nullptr;
+    std::unique_ptr<FloatingMessageProxy> floatingMessage;
     CropPanel *cropPanel = nullptr;
     CropOverlay *cropOverlay = nullptr;
     QPointer<ChangelogWindow> changelogWindow;
-    ImageInfoOverlayProxy *imageInfoOverlay = nullptr;
+    std::unique_ptr<ImageInfoOverlayProxy> imageInfoOverlay;
     ControlsOverlay *controlsOverlay = nullptr;
-    FullscreenInfoOverlayProxy *infoBarFullscreen = nullptr;
+    std::unique_ptr<FullscreenInfoOverlayProxy> infoBarFullscreen;
     InfoBarProxy *infoBarWindowed = nullptr;
     CurrentInfo info{};
     QHash<QString, QString> m_exifInfo;  // 优化：使用 QHash 代替 QMap
@@ -211,6 +212,7 @@ signals:
     void draggedOut();
     void setLoopPlayback(bool);
     void playbackFinished();
+    void playbackError(QString message);
 
 public slots:
     void setupFullUi();

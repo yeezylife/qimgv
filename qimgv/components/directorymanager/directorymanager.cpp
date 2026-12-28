@@ -408,8 +408,8 @@ void DirectoryManager::updateFileIndexAfterInsert(const QString &path, int index
     mFileIndexMap[path] = index;
 
     // 更新 index 之后的所有元素（+1 已经体现在 vector 中，这里只需重写索引）
-    for (int i = index + 1; i < static_cast<int>(fileEntryVec.size()); ++i) {
-        mFileIndexMap[fileEntryVec[i].path] = i;
+    for (std::size_t i = static_cast<std::size_t>(index) + 1; i < fileEntryVec.size(); ++i) {
+        mFileIndexMap[fileEntryVec[i].path] = static_cast<int>(i);
     }
 }
 
@@ -418,39 +418,47 @@ void DirectoryManager::updateFileIndexAfterRemove(const QString &path, int index
     mFileIndexMap.erase(path);
 
     // 更新 index 之后的所有元素（vector 已前移）
-    for (int i = index; i < static_cast<int>(fileEntryVec.size()); ++i) {
-        mFileIndexMap[fileEntryVec[i].path] = i;
+    for (std::size_t i = static_cast<std::size_t>(index); i < fileEntryVec.size(); ++i) {
+        mFileIndexMap[fileEntryVec[i].path] = static_cast<int>(i);
     }
 }
 
 void DirectoryManager::updateDirIndexAfterInsert(const QString &path, int index) {
     mDirIndexMap[path] = index;
 
-    for (int i = index + 1; i < static_cast<int>(dirEntryVec.size()); ++i) {
-        mDirIndexMap[dirEntryVec[i].path] = i;
+    for (std::size_t i = static_cast<std::size_t>(index) + 1; i < dirEntryVec.size(); ++i) {
+        mDirIndexMap[dirEntryVec[i].path] = static_cast<int>(i);
     }
 }
 
 void DirectoryManager::updateDirIndexAfterRemove(const QString &path, int index) {
     mDirIndexMap.erase(path);
 
-    for (int i = index; i < static_cast<int>(dirEntryVec.size()); ++i) {
-        mDirIndexMap[dirEntryVec[i].path] = i;
+    for (std::size_t i = static_cast<std::size_t>(index); i < dirEntryVec.size(); ++i) {
+        mDirIndexMap[dirEntryVec[i].path] = static_cast<int>(i);
     }
 }
 
 void DirectoryManager::refreshFileIndexRange(int first, int last) {
     first = qMax(0, first);
     last = qMin(last, static_cast<int>(fileEntryVec.size()) - 1);
-    for (int i = first; i <= last; ++i)
-        mFileIndexMap[fileEntryVec[i].path] = i;
+    // last 可能为 -1（空表），半开区间避免把负数 cast 成巨大 size_t
+    const std::size_t begin = static_cast<std::size_t>(first);
+    const std::size_t end = (last < first) ? begin
+                                           : static_cast<std::size_t>(last) + 1;
+    for (std::size_t i = begin; i < end; ++i)
+        mFileIndexMap[fileEntryVec[i].path] = static_cast<int>(i);
 }
 
 void DirectoryManager::refreshDirIndexRange(int first, int last) {
     first = qMax(0, first);
     last = qMin(last, static_cast<int>(dirEntryVec.size()) - 1);
-    for (int i = first; i <= last; ++i)
-        mDirIndexMap[dirEntryVec[i].path] = i;
+    // last 可能为 -1（空表），半开区间避免把负数 cast 成巨大 size_t
+    const std::size_t begin = static_cast<std::size_t>(first);
+    const std::size_t end = (last < first) ? begin
+                                           : static_cast<std::size_t>(last) + 1;
+    for (std::size_t i = begin; i < end; ++i)
+        mDirIndexMap[dirEntryVec[i].path] = static_cast<int>(i);
 }
 
 // ==================== 核心功能方法 ====================
@@ -549,19 +557,19 @@ int DirectoryManager::indexOfDir(const QString &dirPath) const {
 }
 
 const QString &DirectoryManager::filePathAt(int index) const {
-    return checkFileRange(index) ? fileEntryVec.at(index).path : mEmptyString;
+    return checkFileRange(index) ? fileEntryVec.at(static_cast<std::size_t>(index)).path : mEmptyString;
 }
 
 const QString &DirectoryManager::fileNameAt(int index) const {
-    return checkFileRange(index) ? fileEntryVec.at(index).name : mEmptyString;
+    return checkFileRange(index) ? fileEntryVec.at(static_cast<std::size_t>(index)).name : mEmptyString;
 }
 
 const QString &DirectoryManager::dirPathAt(int index) const {
-    return checkDirRange(index) ? dirEntryVec.at(index).path : mEmptyString;
+    return checkDirRange(index) ? dirEntryVec.at(static_cast<std::size_t>(index)).path : mEmptyString;
 }
 
 const QString &DirectoryManager::dirNameAt(int index) const {
-    return checkDirRange(index) ? dirEntryVec.at(index).name : mEmptyString;
+    return checkDirRange(index) ? dirEntryVec.at(static_cast<std::size_t>(index)).name : mEmptyString;
 }
 
 const QString &DirectoryManager::firstFile() const {
@@ -575,27 +583,27 @@ const QString &DirectoryManager::lastFile() const {
 // 性能优化：indexOfFile 现在是 O(1)
 const QString &DirectoryManager::prevOfFile(const QString &filePath) const {
     int currentIndex = indexOfFile(filePath);
-    return (currentIndex > 0) ? fileEntryVec.at(currentIndex - 1).path : mEmptyString;
+    return (currentIndex > 0) ? fileEntryVec.at(static_cast<std::size_t>(currentIndex - 1)).path : mEmptyString;
 }
 
 const QString &DirectoryManager::nextOfFile(const QString &filePath) const {
     int currentIndex = indexOfFile(filePath);
-    return (currentIndex >= 0 && currentIndex < static_cast<int>(fileEntryVec.size()) - 1) ? fileEntryVec.at(currentIndex + 1).path : mEmptyString;
+    return (currentIndex >= 0 && currentIndex < static_cast<int>(fileEntryVec.size()) - 1) ? fileEntryVec.at(static_cast<std::size_t>(currentIndex) + 1).path : mEmptyString;
 }
 
 const QString &DirectoryManager::prevOfDir(const QString &dirPath) const {
     int currentIndex = indexOfDir(dirPath);
-    return (currentIndex > 0) ? dirEntryVec.at(currentIndex - 1).path : mEmptyString;
+    return (currentIndex > 0) ? dirEntryVec.at(static_cast<std::size_t>(currentIndex - 1)).path : mEmptyString;
 }
 
 const QString &DirectoryManager::nextOfDir(const QString &dirPath) const {
     int currentIndex = indexOfDir(dirPath);
-    return (currentIndex >= 0 && currentIndex < static_cast<int>(dirEntryVec.size()) - 1) ? dirEntryVec.at(currentIndex + 1).path : mEmptyString;
+    return (currentIndex >= 0 && currentIndex < static_cast<int>(dirEntryVec.size()) - 1) ? dirEntryVec.at(static_cast<std::size_t>(currentIndex) + 1).path : mEmptyString;
 }
 
 const FSEntry &DirectoryManager::fileEntryAt(int index) const {
     if(checkFileRange(index))
-        return fileEntryVec.at(index);
+        return fileEntryVec.at(static_cast<std::size_t>(index));
     return defaultEntry;
 }
 
@@ -974,7 +982,7 @@ void DirectoryManager::updateFileEntry(const QString &filePath, const QFileInfo 
     if(!containsFile(filePath) || !fi.exists())
         return;
     int index = indexOfFile(filePath);
-    const bool changed = fileEntryVec.at(index).refresh(fi);
+    const bool changed = fileEntryVec.at(static_cast<std::size_t>(index)).refresh(fi);
     if(changed || forceNotify)
         emit fileModified(filePath);
 }

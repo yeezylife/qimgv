@@ -21,7 +21,7 @@ class ResizeDialog : public QDialog
 {
     Q_OBJECT
 public:
-    explicit ResizeDialog(QSize originalSize, QWidget *parent = nullptr);
+    explicit ResizeDialog(QSize sourceSize, QWidget *parent = nullptr);
     ~ResizeDialog();
     QSize newSize();
 

@@ -67,7 +67,7 @@ private:
     static size_t estimateBytes(const std::shared_ptr<Image> &img) noexcept;
 
 private:
-    size_t mMaxCacheSize;
+    qsizetype mMaxCacheSize;
     size_t mMaxBytes;
     size_t mCurrentBytes = 0;
 

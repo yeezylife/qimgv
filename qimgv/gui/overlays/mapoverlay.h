@@ -10,7 +10,7 @@
 class MapOverlay : public QWidget
 {
     Q_OBJECT
-    Q_PROPERTY (float opacity READ opacity WRITE setOpacity)
+    Q_PROPERTY (qreal opacity READ opacity WRITE setOpacity)
     Q_PROPERTY (int y READ y WRITE setY)
 public:
     enum Location 
@@ -27,8 +27,8 @@ public:
     int size() const;
     void animateVisible(bool visible);
     
-    void setOpacity(float opacity);
-    float opacity() const;
+    void setOpacity(qreal opacity);
+    qreal opacity() const;
 
     void enableVisibility(bool);
     
@@ -58,7 +58,7 @@ public:
     QSizeF inner() const;
     QSizeF outer() const;
 signals:
-    void positionChanged(float x, float y);
+    void positionChanged(qreal x, qreal y);
     
 protected:
     void paintEvent(QPaintEvent *event) override;

@@ -7,20 +7,19 @@ class MapOverlay::MapOverlayPrivate : public QObject {
 public:
     MapOverlayPrivate(MapOverlay *qq);
     ~MapOverlayPrivate();
-    void moveInnerWidget(float x, float y);
-    void moveMainImage(float xPos, float yPos);
+    void moveInnerWidget(qreal x, qreal y);
+    void moveMainImage(qreal xPos, qreal yPos);
 
     QPen outlinePen;
     // 缓存画笔/画刷，避免每次 paintEvent 重复构造
     QBrush outerBrush;
     QBrush innerBrush;
-    float xSpeedDiff = 0.0f, ySpeedDiff = 0.0f;
+    qreal xSpeedDiff = 0.0, ySpeedDiff = 0.0;
     QRectF outerRect, innerRect;
     QRectF windowRect, drawingRect;
     MapOverlay *q;
     int size;
-    float opacity;
-    float innerOffset;
+    qreal opacity;
     int margin;
     // 当前可见状态，用于跳过重复的动画启动
     bool visibleState = false;
@@ -30,24 +29,24 @@ public:
 };
 
 MapOverlay::MapOverlayPrivate::MapOverlayPrivate(MapOverlay *qq)
-    : q(qq), size(120), opacity(0.0f), innerOffset(-1), margin(20),
-      outerBrush(QColor(40, 40, 40, 160), Qt::SolidPattern),
-      innerBrush(QColor(180, 180, 180, 255), Qt::SolidPattern) {
+    : outerBrush(QColor(40, 40, 40, 160), Qt::SolidPattern),
+      innerBrush(QColor(180, 180, 180, 255), Qt::SolidPattern),
+      q(qq), size(120), opacity(0.0), margin(20) {
     outlinePen.setColor(QColor(180, 180, 180, 255));
     location = MapOverlay::RightBottom;
 }
 
 MapOverlay::MapOverlayPrivate::~MapOverlayPrivate() = default;
 
-void MapOverlay::MapOverlayPrivate::moveInnerWidget(float x, float y) {
-    if(x + static_cast<float>(innerRect.width()) > static_cast<float>(outerRect.right()))
-        x = static_cast<float>(outerRect.right() - innerRect.width());
+void MapOverlay::MapOverlayPrivate::moveInnerWidget(qreal x, qreal y) {
+    if(x + innerRect.width() > outerRect.right())
+        x = outerRect.right() - innerRect.width();
 
     if(x < 0)
         x = 0;
 
-    if(y + static_cast<float>(innerRect.height()) > static_cast<float>(outerRect.bottom()))
-        y = static_cast<float>(outerRect.bottom() - innerRect.height());
+    if(y + innerRect.height() > outerRect.bottom())
+        y = outerRect.bottom() - innerRect.height();
 
     if(y < 0)
         y = 0;
@@ -56,23 +55,23 @@ void MapOverlay::MapOverlayPrivate::moveInnerWidget(float x, float y) {
     q->update();
 }
 
-void MapOverlay::MapOverlayPrivate::moveMainImage(float xPos, float yPos) {
-    float x = static_cast<float>(xPos - (innerRect.width() / 2.0));
-    float y = static_cast<float>(yPos - (innerRect.height() / 2.0));
+void MapOverlay::MapOverlayPrivate::moveMainImage(qreal xPos, qreal yPos) {
+    qreal x = xPos - (innerRect.width() / 2.0);
+    qreal y = yPos - (innerRect.height() / 2.0);
 
     moveInnerWidget(x, y);
 
     // 速度为 0/非有限 (updateMap 尚未跑或 drawingRect 退化) 时没有
     // 可靠映射, 不发伪造位置
-    if (xSpeedDiff == 0.0f || ySpeedDiff == 0.0f
+    if (xSpeedDiff == 0.0 || ySpeedDiff == 0.0
         || !std::isfinite(xSpeedDiff) || !std::isfinite(ySpeedDiff))
         return;
     x /= -xSpeedDiff;
     y /= -ySpeedDiff;
 
     // Check limits;
-    float invisibleX = static_cast<float>(windowRect.width() - drawingRect.width());
-    float invisibleY = static_cast<float>(windowRect.height() - drawingRect.height());
+    const qreal invisibleX = windowRect.width() - drawingRect.width();
+    const qreal invisibleY = windowRect.height() - drawingRect.height();
 
     if(x < invisibleX) x = invisibleX;
     if(x > 0) x = 0;
@@ -104,7 +103,7 @@ QSizeF MapOverlay::outer() const {
     return d->outerRect.size();
 }
 
-float MapOverlay::opacity() const {
+qreal MapOverlay::opacity() const {
     return d->opacity;
 }
 
@@ -112,7 +111,7 @@ void MapOverlay::enableVisibility(bool mode) {
     visibilityEnabled = mode;
 }
 
-void MapOverlay::setOpacity(float opacity) {
+void MapOverlay::setOpacity(qreal opacity) {
     d->opacity = opacity;
     update();
 }
@@ -125,9 +124,9 @@ void MapOverlay::animateVisible(bool isVisible) {
 
     if(isVisible) {
         d->opacityAnimation->stop();
-        this->setOpacity(1.0f);
+        this->setOpacity(1.0);
     } else {
-        d->opacityAnimation->setEndValue(0.0f);
+        d->opacityAnimation->setEndValue(0.0);
         d->opacityAnimation->start();
     }
 }
@@ -147,7 +146,7 @@ int MapOverlay::y() const {
 
 void MapOverlay::paintEvent(QPaintEvent *event) {
     Q_UNUSED(event)
-    if(d->opacity <= 0.0f)   // 完全透明时无需绘制
+    if(d->opacity <= 0.0)   // 完全透明时无需绘制
         return;
 
     QPainter painter(this);
@@ -229,22 +228,19 @@ void MapOverlay::updateMap(const QRectF &drawingRect) {
     d->windowRect = windowRect;
     d->drawingRect = drawingRect;
 
-    float aspect = static_cast<float>(outerSz.width() / drawingRect.width());
+    const qreal aspect = outerSz.width() / drawingRect.width();
 
-    float innerWidth = std::min(static_cast<float>(windowRect.width()) * aspect,
-                                static_cast<float>(outerSz.width()));
-
-    float innerHeight = std::min(static_cast<float>(windowRect.height()) * aspect,
-                                 static_cast<float>(outerSz.height()));
+    const qreal innerWidth = std::min(windowRect.width() * aspect, outerSz.width());
+    const qreal innerHeight = std::min(windowRect.height() * aspect, outerSz.height());
 
     QSizeF innerSz(innerWidth, innerHeight);
     d->innerRect.setSize(innerSz);
 
-    d->xSpeedDiff = static_cast<float>(innerSz.width() / windowRect.width());
-    d->ySpeedDiff = static_cast<float>(innerSz.height() / windowRect.height());
+    d->xSpeedDiff = innerSz.width() / windowRect.width();
+    d->ySpeedDiff = innerSz.height() / windowRect.height();
 
-    float x = static_cast<float>(-drawingRect.left() * d->xSpeedDiff);
-    float y = static_cast<float>(-drawingRect.top() * d->ySpeedDiff);
+    const qreal x = -drawingRect.left() * d->xSpeedDiff;
+    const qreal y = -drawingRect.top() * d->ySpeedDiff;
 
     d->moveInnerWidget(x, y);
     update();
@@ -253,8 +249,7 @@ void MapOverlay::updateMap(const QRectF &drawingRect) {
 void MapOverlay::mousePressEvent(QMouseEvent *event) {
     QWidget::mousePressEvent(event);
     setCursor(Qt::ClosedHandCursor);
-    d->moveMainImage(static_cast<float>(event->position().x()),
-                     static_cast<float>(event->position().y()));
+    d->moveMainImage(event->position().x(), event->position().y());
     event->accept();
 }
 
@@ -262,8 +257,7 @@ void MapOverlay::mouseMoveEvent(QMouseEvent *event) {
     QWidget::mouseMoveEvent(event);
 
     if(event->buttons() & Qt::LeftButton) {
-        d->moveMainImage(static_cast<float>(event->position().x()),
-                         static_cast<float>(event->position().y()));
+        d->moveMainImage(event->position().x(), event->position().y());
     }
     event->accept();
 }

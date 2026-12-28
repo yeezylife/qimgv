@@ -279,7 +279,7 @@ void SettingsDialog::saveSettings() {
     settings->setUsePreloader(ui->usePreloaderCheckBox->isChecked());
     settings->setExpandImage(ui->expandImageCheckBox->isChecked());
 
-    settings->setBackgroundOpacity(static_cast<qreal>(ui->bgOpacitySlider->value()) / 100.f);
+    settings->setBackgroundOpacity(static_cast<qreal>(ui->bgOpacitySlider->value()) / 100.0);
     settings->setBlurBackground(ui->blurBackgroundCheckBox->isChecked());
     settings->setSortingMode(static_cast<SortingMode>(ui->sortingComboBox->currentIndex()));
     settings->setConfirmDelete(ui->confirmDeleteCheckBox->isChecked());

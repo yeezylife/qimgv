@@ -22,7 +22,7 @@ static QImage rotated90Multiple(QImage src, int grad) {
     const int quarter = ((grad / 90) % 4 + 4) % 4;   // 归一化到 0..3
     switch (quarter) {
         case 0:
-            return std::move(src);
+            return src;
         case 2: // 180°：水平 + 垂直原地翻转
             return std::move(src).flipped(Qt::Horizontal).flipped(Qt::Vertical);
         default: {
@@ -44,7 +44,7 @@ QImage ImageLib::rotatedRaw(const QImage &src, int grad) {
 QImage ImageLib::rotated(QImage src, int grad) {
     // 旋转角度为 360° 的整数倍，无需变换，直接返回源图像
     if (grad % 360 == 0) {
-        return std::move(src);
+        return src;
     }
     // 90° 倍数旋转走快速路径（180° 原地翻转零拷贝）
     if (grad % 90 == 0) {
@@ -64,7 +64,7 @@ QImage ImageLib::croppedRaw(const QImage &src, QRect newRect) {
 QImage ImageLib::cropped(QImage src, QRect newRect) {
     // 裁剪区域等于原图大小，直接返回源图像
     if (src.rect() == newRect) {
-        return std::move(src);
+        return src;
     }
     return croppedRaw(src, newRect);
 }
@@ -93,7 +93,7 @@ QImage ImageLib::flippedV(QImage src) {
 // --- EXIF 旋转：transformed 没有 && 版本，只能深拷贝 ---
 
 QImage ImageLib::exifRotated(QImage src, int orientation) {
-    if (src.isNull() || orientation <= 1) return std::move(src);
+    if (src.isNull() || orientation <= 1) return src;
 
     switch (orientation) {
         // 纯镜像/180°：Qt6 flipped() 右值重载原地翻转，零拷贝零分配
@@ -114,7 +114,7 @@ QImage ImageLib::exifRotated(QImage src, int orientation) {
             trans.scale(1, -1); trans.rotate(90);
             return src.transformed(trans, Qt::FastTransformation);
         }
-        default: return std::move(src);
+        default: return src;
     }
 }
 
@@ -125,7 +125,7 @@ static QImage scaleImage(QImage source, QSize destSize, Qt::AspectRatioMode aspe
     if (source.isNull()) return QImage();
 
     if (destSize == source.size()) {
-        return std::move(source);   // ✅ 消除不必要的深拷贝
+        return source;   // ✅ 消除不必要的深拷贝
     }
 
     // 直接交给 Qt 的平滑变换：Qt 6.10.1 已能处理 Format_Indexed8，无需提前转换

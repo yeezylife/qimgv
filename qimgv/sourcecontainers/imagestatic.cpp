@@ -67,28 +67,28 @@ void ImageStatic::loadGeneric(int allocationLimitMB) {
         }
     }
 
-    QImage image = std::move(imageData);
+    QImage decodedImage = std::move(imageData);
 
     // ✅ 修复：只在合法 EXIF 范围内处理
     // 复用同一个 reader 读取方向，避免再次打开文件
     const int orientation = transformationToExifOrientation(reader.transformation());
     if (orientation >= 2 && orientation <= 8) {
-        image = ImageLib::exifRotated(std::move(image), orientation);
-        if (image.isNull()) {
+        decodedImage = ImageLib::exifRotated(std::move(decodedImage), orientation);
+        if (decodedImage.isNull()) {
             return;
         }
     }
 
     // Format_Mono 转换
-    if (image.format() == QImage::Format_Mono) {
-        image = std::move(image).convertToFormat(QImage::Format_Grayscale8);
+    if (decodedImage.format() == QImage::Format_Mono) {
+        decodedImage = std::move(decodedImage).convertToFormat(QImage::Format_Grayscale8);
     }
 
-    if (image.isNull()) {
+    if (decodedImage.isNull()) {
         return;
     }
 
-    this->image = std::make_shared<const QImage>(std::move(image));
+    this->image = std::make_shared<const QImage>(std::move(decodedImage));
     mLoaded = true;
     // ⭐ 同步喂给 DocumentInfo（含最终显示尺寸），面板 getExifTags 直接复用，不再二次 QImageReader
     if(mDocInfo)

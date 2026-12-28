@@ -33,8 +33,6 @@ void CropOverlay::setImageDrawRect(const QRectF& rect) {
 
 void CropOverlay::clearSelection() {
     if (hasSelection()) {
-        // 记录旧区域用于局部刷新
-        QRectF oldDrawRect = selectionDrawRect;
         selectionRect = QRectF();
         selectionDrawRect = QRectF();
         updateHandlePositions();
@@ -570,7 +568,6 @@ void CropOverlay::recalculateGeometry() {
 }
 
 bool CropOverlay::fuzzyCompareRect(const QRectF& a, const QRectF& b) const {
-    const qreal eps = 1e-6;
     return qFuzzyCompare(a.left(), b.left()) &&
            qFuzzyCompare(a.top(), b.top()) &&
            qFuzzyCompare(a.width(), b.width()) &&

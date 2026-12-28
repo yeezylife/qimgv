@@ -136,9 +136,9 @@ void IconWidget::setColorMode(IconColorMode mode) {
     }
 }
 
-void IconWidget::setColor(QColor color) {
-    this->colorMode = ICON_COLOR_CUSTOM;
-    this->color = color;
+void IconWidget::setColor(QColor newColor) {
+    colorMode = ICON_COLOR_CUSTOM;
+    color = newColor;
     applyColor();
 }
 
@@ -169,7 +169,7 @@ void IconWidget::paintEvent(QPaintEvent *event) {
     Q_UNUSED(event)
     QPainter p(this);
     if(!isEnabled())
-        p.setOpacity(0.5f);
+        p.setOpacity(0.5);
 
     QStyleOption opt;
     opt.initFrom(this);

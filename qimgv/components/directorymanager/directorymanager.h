@@ -12,6 +12,7 @@
 #include <QVector>
 #include <QPair>
 #include <array>
+#include <cstddef>
 #include <atomic>
 #include <memory>
 #include <vector>
@@ -85,9 +86,9 @@ public:
     const QString &filePathAt(int index) const;
     
     // 内联优化：移至头文件
-    inline unsigned long fileCount() const { return fileEntryVec.size(); }
-    inline unsigned long dirCount() const { return dirEntryVec.size(); }
-    inline unsigned long totalCount() const { return fileCount() + dirCount(); }
+    inline std::size_t fileCount() const { return fileEntryVec.size(); }
+    inline std::size_t dirCount() const { return dirEntryVec.size(); }
+    inline std::size_t totalCount() const { return fileCount() + dirCount(); }
 
     inline bool isEmpty() const { return fileEntryVec.empty(); }
 

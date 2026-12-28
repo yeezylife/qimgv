@@ -4,12 +4,12 @@
 #include <QMetaObject>
 #include <utility>
 
-LoaderRunnable::LoaderRunnable(Loader *loader, const QString &path,
-                                 int allocationLimitMB, bool jxlAnimation, bool videoPlayback,
-                                 quint64 generation)
-    : loader(loader), path(path),
-      allocationLimitMB(allocationLimitMB), jxlAnimation(jxlAnimation), videoPlayback(videoPlayback),
-      generation(generation) {}
+LoaderRunnable::LoaderRunnable(Loader *loader_, const QString &path_,
+                                 int allocationLimitMB_, bool jxlAnimation_, bool videoPlayback_,
+                                 quint64 generation_)
+    : loader(loader_), path(path_),
+      allocationLimitMB(allocationLimitMB_), jxlAnimation(jxlAnimation_),
+      videoPlayback(videoPlayback_), generation(generation_) {}
 
 void LoaderRunnable::run() {
     if (tryStart()) {
